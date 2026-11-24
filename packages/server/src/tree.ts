@@ -59,7 +59,7 @@ export class Tree {
   private stopped = false;
   private spent: Usage = NO_USAGE;
 
-  constructor(dir: string, private readonly log: Log, private readonly engine: Engine) {
+  constructor(dir: string, private readonly log: Log, private readonly engine: Pick<Engine, "compact">) {
     const nodes: Part[] = [];
     this.journal = new Journal<number>(path.join(dir, "tree"), (raw, file) => {
       if (raw === null || typeof raw !== "object" || !("l" in raw) || !("i" in raw) || !("text" in raw) || !("size" in raw)

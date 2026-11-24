@@ -25,7 +25,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 }));
 
 const { claude } = await import("../src/engine.ts");
-const met = await claude.checkGoal("Finish the job", "<chat>\n0+1|user: Start\n</chat>\n", new AbortController().signal);
+const met = await claude.checkGoal("Finish the job", "<chat>\n0+1|user: Start\n</chat>\n", new AbortController().signal, "sonnet");
 let failure = "";
 try { await claude.checkGoal("Fail this check", "<chat></chat>", new AbortController().signal); }
 catch (error) { failure = error instanceof Error ? error.message : String(error); }

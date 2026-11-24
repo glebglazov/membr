@@ -20,10 +20,15 @@ test("cleanup deletes epochs older than 30 days in the directory each one ran in
   epochs.record("moved", "moved-session", "/elsewhere", old);
   epochs.record("edge", "edge-session", "/vault", new Date(now - 30 * 86_400_000).toISOString());
   epochs.record("current", "current-session", "/vault", new Date(now - 60 * 86_400_000).toISOString());
+  epochs.record("codex", "codex-thread", "/agent", old, "codex");
+  const codex = new FakeEngine();
   const engine = new FakeEngine();
   const deleted: Array<[string, string | undefined]> = [];
   engine.deleteSession = async (session, cwd) => { deleted.push([session, cwd]); };
-  await cleanupEpochs(epochs, engine, "current", now, "/server");
+  const threads: string[] = [];
+  codex.deleteSession = async (thread) => { threads.push(thread); };
+  await cleanupEpochs(epochs, name => name === "codex" ? codex : engine, "current", now, "/server");
+  expect(threads).toEqual(["codex-thread"]);
   expect(deleted.toSorted()).toEqual([["moved-session", "/elsewhere"], ["old-session", "/vault"], ["unhomed-session", "/server"]]);
   expect(Object.keys(epochs.list)).toEqual(["legacy", "edge", "current"]);
 });

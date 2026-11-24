@@ -1,7 +1,7 @@
 # membr
 
-Chats with agents that never end: UniiChat's memory design, with Claude Code
-as the engine through the Claude Agent SDK, on your own `claude` login. One
+Chats with agents that never end. membr uses UniiChat's memory design.
+Each agent can use Claude Code or Codex. One
 server holds many agents. Each agent has its own memory, its own system prompt
 and its own home, which gives it its own skills and MCP servers.
 
@@ -183,6 +183,8 @@ The server reads `config.json` in the base directory. All keys are optional:
       "home": "~/Documents/vault"
     },
     "research": {
+      "chat": { "engine": "codex", "model": "gpt-6.2-astra" },
+      "compression": { "engine": "claude", "model": "haiku" },
       "prompt": [
         "You research papers for me.",
         "Write a one-page summary of each paper."
@@ -212,6 +214,8 @@ The server reads `config.json` in the base directory. All keys are optional:
 
 The keys of an agent:
 
+- `chat` selects the Engine and model for chat turns. Subagents, goal checks and schedule time parsing use the current chat model. The default is `{ "engine": "claude", "model": "sonnet" }`. Use `/model default` to return to the configured chat model.
+- `compression` selects the Engine and model that write the tree. Its default is `{ "engine": "claude", "model": "haiku" }`, even when chat uses Codex.
 - `prompt` is the agent's system prompt, for example its task. Write a string,
   or a list of strings that membr joins with new lines. membr adds it after the
   top-level `prompt` and its own prompt.
@@ -227,6 +231,10 @@ The keys of an agent:
   maximum is `24h`. An approval in a turn that you started waits until you
   answer it.
 
+Set both `engine` and `model` in each pair you supply. An optional `effort` sets the chat default or the effort for each compression call. A saved chat selection takes precedence over the chat default. For Claude, use a model ID or an alias such as `sonnet`. For Codex, use a model ID or `default` for the Codex default.
+
+Existing configurations can still use `engine` and `compressionEngine`. To migrate, replace them with `chat` and `compression` in the same edit. With the old keys, an omitted `compressionEngine` used the chat Engine. To keep that behavior for a Codex agent, set both pairs to `{ "engine": "codex", "model": "default" }`.
+
 The agent's own files, its store, are in `agents/<name>/` in the base
 directory, outside its home. No key moves them. Two agents can have the same
 home.
@@ -241,7 +249,7 @@ so open the chat again at the new address. If the server cannot listen on the
 new address, it keeps the old config and `membr server reload` shows why. A new
 agent entry starts the agent at once. A removed entry stops the agent and
 closes its clients; its files stay in `agents/<name>/`. A new `approvalTimeout`
-applies at once. A new `home` or `prompt` of an agent applies in a new epoch of that
+applies at once. A new `compression` pair applies to the next compression. A new `chat` pair, `home` or `prompt` of an agent applies in a new epoch of that
 agent only. A new top-level `prompt` applies in a new epoch of every agent. If a turn runs, the new epoch starts when the turn ends. The server
 writes a note in the agent's chat that tells the agent what changed. The first
 turn in the new epoch reads the full view without the prompt cache, so it costs
@@ -346,8 +354,12 @@ on your `PATH`, then run `membr`. The binary contains the web view and
 needs no other project files. It stores data in `~/.local/share/membr`, or in the directory
 that `MEMBR_DIR` names.
 
-Install Claude Code and sign in on the host. The binary runs `claude` from your
-`PATH`. Set `MEMBR_CLAUDE_CLI` if the executable has a different path.
+Install and sign in to each CLI you select on the host. The server finds
+`claude` and `codex` on its `PATH`. To use a specific executable, set
+`MEMBR_CLAUDE_CLI` or `MEMBR_CODEX_CLI`. The Codex adapter uses the
+app-server protocol from Codex CLI 0.170.0. Codex command, file and permission requests use membr
+approval cards. The clients do not support interactive MCP forms, URL prompts
+or Codex questionnaires.
 
 ## Run the tests
 
@@ -384,6 +396,13 @@ MEMBR_REAL_SDK=1 bun test packages/server/engine.contract.test.ts
 
 They write their measurements to `docs/p0-results.json`. The P0 report,
 `docs/p0-report.md`, gives the result of each check.
+
+The Codex helper contract test uses the installed CLI and a local test server. The live tests use your Codex login.
+
+```sh
+MEMBR_TEST_CODEX_CLI=1 bun test packages/server/codex-helper.contract.test.ts
+MEMBR_REAL_CODEX=1 bun test packages/server/codex.real.test.ts
+```
 
 ## Packages
 

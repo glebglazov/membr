@@ -1,6 +1,6 @@
 import { h, render, type ComponentChild } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { accept, act, brief, complete, createModel, hear, rows, partKey, effectivePick, answering, cacheShare, inputTokens, epochWords, epochLimit, earlier, clientZone, describeWhen, fireTime, runLabel, MODELS, EFFORTS, type Attachment, type Upload, type Input, type Row, type Command } from "@membr/core";
+import { accept, act, brief, complete, createModel, hear, rows, partKey, effectivePick, answering, cacheShare, inputTokens, epochWords, epochLimit, earlier, clientZone, describeWhen, fireTime, runLabel, MODELS, offeredEfforts, offersFast, type Attachment, type Upload, type Input, type Row, type Command } from "@membr/core";
 import { NOTEBOOK_CAP, VERSION, parseEvent, type Entry, type ImportSource, type ScheduleSpec, type ScheduleView } from "@membr/protocol";
 import "./style.css";
 import { readExport } from "./export.ts";
@@ -157,7 +157,7 @@ function Settings() {
       h("dl", { class: "facts", "aria-label": "Chat status" },
         h("div", { "aria-label": "Current model" }, h("dt", null, "Model"), h("dd", null, model.state.pick?.model ?? "unavailable")),
         h("div", { "aria-label": "Epoch size", title: "Tokens of the epoch at the end of its last turn, of the size at which the next turn starts a new epoch: 220k tokens, or 80% of a smaller model's context window." }, h("dt", null, "Epoch"), h("dd", null, model.state.context === "overflow" ? "full" : model.state.context ? `${model.state.context.used.toLocaleString()} of ${epochLimit(model.state.context.window).toLocaleString()} tokens` : "after the next turn")),
-        h("div", { "aria-label": "Compression use", title: "Every Haiku call that compressed a message or merged two lines of memory: input tokens sent, the share read from the cache, and output tokens." }, h("dt", null, "Compression"), h("dd", null, compression && cached !== null ? `${inputTokens(compression).toLocaleString()} sent, ${(cached * 100).toFixed(1)}% cached, ${compression.output.toLocaleString()} out` : "none yet")),
+        h("div", { "aria-label": "Compression use", title: "Input tokens, cached input share, and output tokens for calls that compressed messages or merged lines of memory." }, h("dt", null, "Compression"), h("dd", null, compression && cached !== null ? `${inputTokens(compression).toLocaleString()} sent, ${(cached * 100).toFixed(1)}% cached, ${compression.output.toLocaleString()} out` : "none yet")),
         h("div", { "aria-label": "Cache share", title: "Cache reads as a share of all input tokens in the last completed turn, including cache writes." }, h("dt", null, "Turn cache"), h("dd", null, share === null ? "unavailable" : (share * 100).toFixed(1) + "%")),
         h("div", { "aria-label": "Goal", title: model.state.goal ?? "No goal" }, h("dt", null, "Goal"), h("dd", null, model.state.goal ?? "none"))),
       h(ImportPanel, null),
@@ -167,17 +167,21 @@ function Settings() {
 function PickBar() {
   const pick = effectivePick(model);
   const disabled = !pick || model.connection === "refused";
+  const configured = model.state.defaultModel;
+  const offered = model.state.models ?? MODELS;
+  const models = configured ? ["default", ...offered.filter(name => name !== "default")] : offered;
+  const efforts = offeredEfforts(model.state, pick?.model ?? "");
   return h("div", { class: "pick-bar", "aria-label": "Chat controls" },
     h("select", { "aria-label": "Model", title: "Model", value: pick?.model ?? "", disabled, onChange: (event: Event) => {
       if (event.currentTarget instanceof HTMLSelectElement) input({ type: "pick", id: id(), change: { model: event.currentTarget.value } });
-    } }, !pick && h("option", { value: "" }, "Loading"), MODELS.map((name) => h("option", { value: name, key: name }, name))),
+    } }, !pick && h("option", { value: "" }, "Loading"), models.map((name) => h("option", { value: name, key: name }, name === "default" && configured && configured !== "default" ? `Default (${configured})` : name))),
     h("select", { "aria-label": "Effort", title: "Effort", value: pick?.effort ?? "", disabled, onChange: (event: Event) => {
       if (!(event.currentTarget instanceof HTMLSelectElement)) return;
       const selected = event.currentTarget.value;
-      const effort = EFFORTS.find((value) => value === selected);
+      const effort = efforts.find((value) => value === selected);
       if (effort) input({ type: "pick", id: id(), change: { effort } });
-    } }, !pick && h("option", { value: "" }, "Loading"), EFFORTS.map((effort) => h("option", { value: effort, key: effort }, effort))),
-    h("label", { class: "fast-mode", title: "Fast mode" }, h("input", { type: "checkbox", "aria-label": "Fast mode", checked: pick?.fast ?? false, disabled, onChange: (event: Event) => {
+    } }, !pick && h("option", { value: "" }, "Loading"), efforts.map((effort) => h("option", { value: effort, key: effort }, effort))),
+    h("label", { class: "fast-mode", title: "Fast mode" }, h("input", { type: "checkbox", "aria-label": "Fast mode", checked: pick?.fast ?? false, disabled: disabled || !pick.fast && !offersFast(model.state, pick.model), onChange: (event: Event) => {
       if (event.currentTarget instanceof HTMLInputElement) input({ type: "pick", id: id(), change: { fast: event.currentTarget.checked } });
     } }), h("span", { "aria-hidden": "true" }, "⚡"), h("span", { class: "narrow-hide" }, "Fast")));
 }

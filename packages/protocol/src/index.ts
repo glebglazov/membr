@@ -1,7 +1,29 @@
 export const VERSION = "3.0";
 
 export type Hello = { type: "hello"; version: string; kind: "web" | "term"; device: null; token: string | null };
-export type Pick = { model: string; effort: "low" | "medium" | "high" | "xhigh" | "max"; fast: boolean };
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const MODELS = ["opus", "sonnet", "haiku"];
+export type Pick = { model: string; effort: typeof EFFORTS[number]; fast: boolean };
+export type PickOptions = {
+  models?: string[];
+  modelEfforts?: Record<string, Pick["effort"][]>;
+  fastModels?: string[];
+};
+
+export function offeredEfforts(options: PickOptions, model: string): readonly Pick["effort"][] {
+  if (!options.modelEfforts) return EFFORTS;
+  return Object.hasOwn(options.modelEfforts, model) ? options.modelEfforts[model] : [];
+}
+
+export function offersFast(options: PickOptions, model: string): boolean {
+  return options.fastModels?.includes(model) ?? true;
+}
+
+export function pickRefusal(pick: Pick, options: PickOptions = {}): string | undefined {
+  if (!(options.models ?? MODELS).includes(pick.model)) return `Model ${pick.model} is not offered`;
+  if (!offeredEfforts(options, pick.model).includes(pick.effort)) return `Model ${pick.model} does not offer ${pick.effort} effort`;
+  if (pick.fast && !offersFast(options, pick.model)) return `Model ${pick.model} does not offer fast mode`;
+}
 export type Part = { l: number; i: number };
 export type MemoryLine = Part & { text: string };
 export type ImportSource = "claude-code" | "codex" | "claude.ai" | "chatgpt";
@@ -50,7 +72,7 @@ export type Act = { type: "act"; id: string } & (
   | { act: "say"; text: string; images?: string[] }
   | { act: "stop"; subagent: string | null }
   | { act: "goal"; text: string | null }
-  | { act: "pick"; pick: Pick }
+  | { act: "pick"; pick: Pick; modelAction?: "keep" | "reset" }
   | { act: "reload" }
   | { act: "answer"; approval: string; choice: "once" | "always" | "deny" }
   | ({ act: "import" } & ImportInput)
@@ -82,7 +104,7 @@ export type Skill = { name: string; description: string; argumentHint: string };
 // One agent of the server, for the agent switcher. about is the first line of its prompt.
 export type AgentInfo = { name: string; busy: boolean; about: string };
 export type Usage = { input: number; cacheRead: number; cacheWrite: number; output: number };
-export type State = { busy: boolean; wait: string; goal: string | null; pick: Pick | null; subagents: string[]; subagentNames?: string[]; usage: Usage | null; compression?: Usage; context?: Context; status?: ChatStatus | null };
+export type State = PickOptions & { defaultModel?: string; busy: boolean; wait: string; goal: string | null; pick: Pick | null; subagents: string[]; subagentNames?: string[]; usage: Usage | null; compression?: Usage; context?: Context; status?: ChatStatus | null };
 // what the chat asks of the person watching it; null until a turn ends after the server starts
 export type ChatStatus = "working" | "blocked" | "done" | "failed";
 // how full the epoch was at the end of its last turn: `used` of the model's
@@ -166,7 +188,7 @@ function version(value: unknown): string {
 }
 export function parsePick(value: unknown): Pick {
   const v = object(value);
-  return { model: id(v.model), effort: oneOf(v.effort, ["low", "medium", "high", "xhigh", "max"]), fast: boolean(v.fast) };
+  return { model: id(v.model), effort: oneOf(v.effort, EFFORTS), fast: boolean(v.fast) };
 }
 export function parseTime(value: unknown): Time {
   const v = object(value);
@@ -259,7 +281,8 @@ export function parseClientMessage(value: unknown): ClientMessage {
       case "say": return { ...base, act: "say", text: string(v.text), ...(v.images === undefined ? {} : { images: list(v.images, string) }) };
       case "stop": return { ...base, act: "stop", subagent: nullable(v.subagent, id) };
       case "goal": return { ...base, act: "goal", text: nullable(v.text, string) };
-      case "pick": return { ...base, act: "pick", pick: parsePick(v.pick) };
+      case "pick": return { ...base, act: "pick", pick: parsePick(v.pick),
+        ...(v.modelAction === undefined ? {} : { modelAction: oneOf(v.modelAction, ["keep", "reset"]) }) };
       case "reload": return { ...base, act: "reload" };
       case "answer": return { ...base, act: "answer", approval: id(v.approval), choice: oneOf(v.choice, ["once", "always", "deny"]) };
       case "import": return { ...base, act: "import", source: oneOf(v.source, ["claude-code", "codex", "claude.ai", "chatgpt"]), path: string(v.path), ...(v.files === undefined ? {} : { files: importFiles(v.files) }) };
@@ -320,7 +343,14 @@ export function parseEvent(value: unknown): Event {
         const u = object(value);
         return { input: integer(u.input), cacheRead: integer(u.cacheRead), cacheWrite: integer(u.cacheWrite), output: integer(u.output) };
       };
-      return { type: "state", state: { busy: boolean(s.busy), wait: string(s.wait), goal: nullable(s.goal, string), pick: nullable(s.pick, parsePick), subagents: list(s.subagents, id), ...(s.subagentNames === undefined ? {} : { subagentNames: list(s.subagentNames, id) }), usage: nullable(s.usage, usage), ...(s.compression === undefined ? {} : { compression: usage(s.compression) }), ...(s.context === undefined ? {} : { context: s.context === "overflow" ? "overflow" : nullable(s.context, (value) => { const c = object(value); return { used: integer(c.used), window: integer(c.window) }; }) }), ...(s.status === undefined ? {} : { status: nullable(s.status, (value) => oneOf(value, ["working", "blocked", "done", "failed"])) }) } };
+      const options: PickOptions = {};
+      if (s.models !== undefined) options.models = list(s.models, id);
+      if (s.fastModels !== undefined) options.fastModels = list(s.fastModels, id);
+      if (s.modelEfforts !== undefined) {
+        options.modelEfforts = Object.fromEntries(Object.entries(object(s.modelEfforts)).map(([model, efforts]) =>
+          [id(model), list(efforts, (value) => oneOf(value, EFFORTS))]));
+      }
+      return { type: "state", state: { ...options, ...(s.defaultModel === undefined ? {} : { defaultModel: id(s.defaultModel) }), busy: boolean(s.busy), wait: string(s.wait), goal: nullable(s.goal, string), pick: nullable(s.pick, parsePick), subagents: list(s.subagents, id), ...(s.subagentNames === undefined ? {} : { subagentNames: list(s.subagentNames, id) }), usage: nullable(s.usage, usage), ...(s.compression === undefined ? {} : { compression: usage(s.compression) }), ...(s.context === undefined ? {} : { context: s.context === "overflow" ? "overflow" : nullable(s.context, (value) => { const c = object(value); return { used: integer(c.used), window: integer(c.window) }; }) }), ...(s.status === undefined ? {} : { status: nullable(s.status, (value) => oneOf(value, ["working", "blocked", "done", "failed"])) }) } };
     }
     default: throw new Error("Unknown event");
   }

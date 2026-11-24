@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { accept, act, answering, cacheShare, complete, createModel, effectivePick, hear, HELP } from "./src/index.ts";
-import { parseClientMessage, type Act, type Pick, type State } from "@membr/protocol";
+import { parseClientMessage, parseEvent, type Act, type Pick, type State } from "@membr/protocol";
 
 const pick: Pick = { model: "sonnet", effort: "high", fast: false };
 const state: State = { busy: false, wait: "", goal: null, pick, subagents: [], usage: null };
@@ -59,6 +59,37 @@ test("S2 model, effort, and speed commands use the latest pending pick", () => {
   model = hear(bar.model, { type: "answer", id: "bar", ok: false, reason: "Pick refused." });
   expect(model.error).toBe("Pick refused.");
   expect(effectivePick(model)).toEqual(picks[3]);
+});
+
+test("model commands use the model, effort and speed choices in the agent state", () => {
+  const model = hear(ready(), parseEvent({ type: "state", state: {
+    ...state, pick: { ...pick, model: "default" }, models: ["default", "codex-model"],
+    modelEfforts: { default: ["high", "xhigh"], "codex-model": ["high"] }, fastModels: ["default"],
+  } }));
+  function command(text: string) { return act(model, { type: "send", id: "pick", text }); }
+  expect(command("/model").model.info).toBe("Models: default, codex-model.");
+  expect(command("/effort").model.info).toBe("Effort levels: high, xhigh.");
+  expect(command("/effort max").acts).toEqual([]);
+  expect(command("/model sonnet").acts).toEqual([]);
+  const selected = command("/model codex-model");
+  expect(selected.acts).toEqual([{ type: "act", act: "pick", id: "pick", pick: { ...pick, model: "codex-model" } }]);
+  expect(act(selected.model, { type: "send", id: "levels", text: "/effort" }).model.info).toBe("Effort levels: high.");
+  expect(act(selected.model, { type: "send", id: "speed", text: "/speed fast" }).model.error).toBe("Model codex-model does not offer fast mode");
+});
+
+test("a model switch reports changes to effort and speed when the models share no effort", () => {
+  const model = hear(ready(), { type: "state", state: {
+    ...state, pick: { ...pick, model: "large", fast: true }, models: ["large", "small"],
+    modelEfforts: { large: ["high"], small: ["low"] }, fastModels: ["large"],
+  } });
+  const selected = act(model, { type: "send", id: "switch", text: "/model small" });
+  expect(selected.acts).toEqual([{ type: "act", act: "pick", id: "switch", pick: { model: "small", effort: "low", fast: false } }]);
+  expect(selected.model.info).toBe("Switching to small changes effort from high to low and speed from fast to normal.");
+  for (const change of [{ model: "small", effort: "high" }, { model: "small", effort: "low", fast: true }] as const) {
+    const result = act(model, { type: "pick", id: "explicit", change });
+    expect(result.acts).toEqual([]);
+    expect(result.model.error).not.toBeNull();
+  }
 });
 
 test("S2 bare pick commands and help show local information without sending a message", () => {
@@ -170,4 +201,12 @@ test("a skill command goes to the agent as typed, and membr commands keep their 
   expect(complete(model, "/poteto").commands.map((c) => c.name)).toEqual(["/pstack:poteto-mode"]);
   expect(complete(model, "/pdf x").commands).toEqual([]);
   expect(complete(model, "/").commands.filter((c) => c.name === "/help")).toHaveLength(1);
+});
+
+test("model default restores the configured model and effort changes keep the model override", () => {
+  const model = hear(ready(), { type: "state", state: { ...state, defaultModel: "haiku" } });
+  const command = (text: string) => act(model, { type: "send", id: "command", text }).acts[0];
+  expect(command("/model default")).toMatchObject({ act: "pick", modelAction: "reset", pick: { model: "haiku" } });
+  expect(command("/effort low")).toMatchObject({ act: "pick", modelAction: "keep", pick: { effort: "low" } });
+  expect(command("/model haiku")).not.toHaveProperty("modelAction");
 });

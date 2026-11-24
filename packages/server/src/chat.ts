@@ -1,8 +1,8 @@
 // Prompt adapted from UniiChat at commit 0500bf6. Copyright 2026 Higher Order Company.
 // Licensed under Apache-2.0. See licenses/UniiChat.txt.
 import PROMPT from "./prompt.txt" with { type: "text" };
-import { type Act, type Answer, type Entry, type Event, type Pick, type Skill, type State, type Usage } from "@membr/protocol";
-import { claude, type Context, type Engine, type Epoch, type EpochOptions } from "./engine.ts";
+import { MODELS, type PickOptions, type Act, type Answer, type Entry, type Event, type Pick, type Skill, type State, type Usage } from "@membr/protocol";
+import { type Context, type Engine, type Epoch, type EpochOptions } from "./engine.ts";
 import { Subagents } from "./subagents.ts";
 import { Approvals } from "./approvals.ts";
 import { Log } from "./log.ts";
@@ -10,16 +10,15 @@ import type { Epochs } from "./epochs.ts";
 import type { Tree } from "./tree.ts";
 import { View, page } from "./view.ts";
 import { pump } from "./pump.ts";
-import { next, turnId, busy, status, wait, refusal, canDelegate, canAsk, closed, unattended, type Turn, type Input, type Effect } from "./turn.ts";
+import { next, turnId, busy, status, wait, refusal, canDelegate, canAsk, closed, free, unattended, type Turn, type PendingInput, type Input, type Effect } from "./turn.ts";
 import { Notebook, block } from "./notebook.ts";
 import { Schedules, tell, type Fire } from "./schedules.ts";
 import { type Clock, systemClock } from "./clock.ts";
 import type { Memory } from "./memory.ts";
-import type { AgentConfig } from "./config.ts";
+import type { AgentConfig, EngineName } from "./config.ts";
 import { IMAGE_COUNT, readImage, type Image } from "./images.ts";
 
-type Session = { id: string; epoch: Epoch; cwd: string };
-const PICK: Pick = { model: "sonnet", effort: "high", fast: false };
+type Session = { id: string; epoch: Epoch; cwd: string; chat: AgentConfig["chat"] };
 
 export class Chat {
   private readonly approvals: Approvals;
@@ -36,6 +35,8 @@ export class Chat {
   // how the last finished turn ended; a stop is "done", because the user ended it
   private ending: "done" | "failed" | null = null;
   private sent = 0;
+  private readonly pendingReports = new Map<number, PendingInput>();
+  private deferredReports: PendingInput[] = [];
   private knownImports = 0;
   // the notebook revision that the open epoch has seen
   private known = 0;
@@ -43,32 +44,33 @@ export class Chat {
   private skillList: Skill[] = [];
   private shownCompression: Usage | null = null;
   private options: EpochOptions;
+  private modelOptions: PickOptions = {};
   private picking = Promise.resolve();
   private readonly prompt: string;
+  private readonly suppliedPick?: Pick;
 
-  constructor(private readonly log: Log, private readonly epochs: Epochs, private readonly tree: Tree, memory: Memory, private readonly dir: string, private readonly emit: (event: Event) => void, private readonly engine: Engine = claude, options: Partial<EpochOptions> = {}, private config: AgentConfig, private readonly reloadAll: () => string | null, clock: Clock = systemClock) {
+  constructor(private readonly log: Log, private readonly epochs: Epochs, private readonly tree: Tree, memory: Memory, private readonly dir: string, private readonly emit: (event: Event) => void, private readonly engineFor: (name: EngineName) => Engine, options: Partial<EpochOptions> = {}, private config: AgentConfig, private readonly reloadAll: () => string | null, clock: Clock = systemClock) {
     this.approvals = new Approvals(log, (event) => {
       emit(event);
       if (event.type === "ask" || event.type === "ask-closed") this.change();
     }, () => this.config.approvalTimeout, (text) => this.record(this.log.append("note", text)), clock);
     this.prompt = options.append ?? PROMPT;
-    this.options = { pick: PICK, ...options, ...this.harness(this.config), memory, ask: (tool, input, signal) => {
+    this.suppliedPick = options.pick;
+    this.options = { pick: this.defaultPick(), ...options, ...this.harness(this.config), memory, ask: (tool, input, signal) => {
       if (!canAsk(this.turn)) return Promise.resolve(false);
       return this.approvals.ask(tool, input, signal, unattended(this.turn));
     } };
-    if (log.pick) this.options.pick = log.pick;
     const interrupted = log.interrupted;
     for (const turn of interrupted) log.finish(turn, "The server restarted before the turn ended.");
     if (interrupted.length) this.ending = "failed";
     this.view = new View(dir, log, tree, this.options.pick);
-    this.options.pick = this.view.pick;
-    this.subagents = new Subagents(dir, engine, () => this.options, () => this.opening(), this.approvals.ask, emit, () => this.change(), (text, stopped, schedule) => this.report(text, stopped, schedule));
+    this.subagents = new Subagents(dir, { open: (view, options) => this.engineFor(this.session.chat.engine).open(view, options) }, () => this.options, () => this.opening(), this.approvals.ask, emit, () => this.change(), (text, stopped, schedule) => this.report(text, stopped, schedule));
     memory.subagents = this.subagents;
     this.options.subagents = {
       spawn: (tasks, effort) => { this.canDelegate(); return this.subagents.spawn(tasks, effort, unattended(this.turn)); },
       tell: (name, message) => { this.canDelegate(); return this.subagents.tell(name, message); },
     };
-    this.schedules = new Schedules(log, engine, { fire: (fire) => this.fire(fire), record: (entry) => this.record(entry), home: () => this.options.cwd, store: dir }, emit, clock);
+    this.schedules = new Schedules(log, { when: async (text, zone, now) => this.engineFor(this.session.chat.engine).when(text, zone, now, await this.chatModel()) }, { fire: (fire) => this.fire(fire), record: (entry) => this.record(entry), home: () => this.options.cwd, store: dir }, emit, clock);
     this.options.schedules = this.schedules.tools;
     this.notebook = new Notebook(log, { record: (entry) => this.record(entry), emit });
     this.options.notebook = this.notebook.tools;
@@ -84,7 +86,7 @@ export class Chat {
   get activeEpoch() { return this.session.id; }
 
   export() {
-    return { messages: this.log.entries, lines: this.tree.dump(), view: this.view.text(), notebook: this.notebook.current, goal: this.view.goal, pick: this.view.pick };
+    return { messages: this.log.entries, lines: this.tree.dump(), view: this.view.text(), notebook: this.notebook.current, goal: this.view.goal, pick: this.options.pick };
   }
 
   viewEvent(lines = this.view.summaries): Extract<Event, { type: "view" }> {
@@ -100,7 +102,7 @@ export class Chat {
   get asks() { return this.approvals.requests; }
 
   get state(): State {
-    return { busy: busy(this.turn), wait: wait(this.turn), goal: this.view.goal, pick: this.options.pick, subagents: this.subagents.active, subagentNames: this.subagents.names, usage: this.usage, compression: this.tree.usage, context: this.context, status: status(this.turn, this.ending, this.approvals.requests.length > 0) };
+    return { ...this.modelOptions, defaultModel: this.session.chat.model, busy: busy(this.turn), wait: wait(this.turn), goal: this.view.goal, pick: this.options.pick, subagents: this.subagents.active, subagentNames: this.subagents.names, usage: this.usage, compression: this.tree.usage, context: this.context, status: status(this.turn, this.ending, this.approvals.requests.length > 0) };
   }
 
   // Answers an act id the hub could not parse or accept, so a retry with that id gets the same refusal.
@@ -119,12 +121,17 @@ export class Chat {
         images = act.images.map((name) => readImage(this.dir, name));
       } catch (error) { imageError = error instanceof Error ? error.message : "The image could not be read."; }
     }
-    const reason = imageError ?? refusal(this.turn, act);
+    if (act.act === "pick" && act.modelAction) {
+      const model = act.modelAction === "reset" ? this.session.chat.model : this.options.pick.model;
+      act = { ...act, pick: { ...act.pick, model } };
+    }
+    const reason = imageError ?? refusal(this.turn, act, this.modelOptions);
     const id = turnId(this.turn, this.log.count);
     if (act.act === "answer") return this.approvals.answer(act, id, reason);
     // The reload covers every agent: it calls apply on each one, this one too, before the act is written.
     if (act.act === "reload") return this.log.apply(act, id, reason ?? this.reloadAll() ?? undefined).answer;
-    const result = this.log.apply(act, id, reason ?? (act.act === "stop" && act.subagent !== null && !this.subagents.has(act.subagent) ? "No subagent " + act.subagent + "." : undefined));
+    const pickSource = act.act === "pick" ? { engine: this.session.chat.engine, inherited: act.modelAction === "reset" || act.modelAction === "keep" && this.options.defaultPick === true } : undefined;
+    const result = this.log.apply(act, id, reason ?? (act.act === "stop" && act.subagent !== null && !this.subagents.has(act.subagent) ? "No subagent " + act.subagent + "." : undefined), pickSource);
     if (!result.fresh || !result.answer.ok) return result.answer;
     if (act.act === "stop") {
       this.subagents.stop(act.subagent);
@@ -143,7 +150,7 @@ export class Chat {
     } else if (act.act === "stop") {
       this.run({ kind: "stop", id });
     } else if (act.act === "pick") {
-      this.options = { ...this.options, pick: act.pick };
+      this.options = { ...this.options, pick: act.pick, defaultPick: pickSource?.inherited };
       this.change();
       const session = this.session;
       this.picking = this.picking.then(async () => {
@@ -171,11 +178,45 @@ export class Chat {
     this.run({ kind: "close" });
   }
 
+  private chatModel(): string | Promise<string> {
+    const model = this.options.pick.model;
+    return model === "default" ? this.session.epoch.defaultModel ?? model : model;
+  }
+
+  private defaultPick(): Pick {
+    return { model: this.config.chat.model, effort: this.config.chat.effort ?? "high", fast: false };
+  }
+
+  private initialModelOptions(pick: Pick): PickOptions {
+    const { engine, model } = this.config.chat;
+    if (engine === "claude") return { models: [...new Set([...MODELS, model, pick.model])] };
+    const models = [...new Set(["default", model, pick.model])];
+    return { models, modelEfforts: Object.fromEntries(models.map(name => [name, ["high"]])), fastModels: [] };
+  }
+
   private open(upto = this.log.count): Session {
     this.context = null;
+    // A new epoch reads the reports from the store in its opening view.
+    this.pendingReports.clear();
+    this.deferredReports = [];
+    const chat = this.config.chat;
+    if (!this.session || this.session.chat.engine !== chat.engine || this.session.chat.model !== chat.model || this.session.chat.effort !== chat.effort) {
+      const saved = this.log.selection;
+      if (saved && saved.engine !== chat.engine) this.log.resetPick(chat.engine, this.defaultPick());
+      const selection = this.log.selection;
+      const supplied = !this.session && !selection ? this.suppliedPick : undefined;
+      const inherited = selection?.inherited ?? !supplied;
+      const previous = this.view.pick;
+      const initial = !chat.effort && !this.session && previous.model === chat.model ? previous : this.defaultPick();
+      const base = selection?.value ?? supplied ?? initial;
+      const pick = inherited ? { ...base, model: chat.model } : base;
+      this.options = { ...this.options, pick, defaultPick: inherited };
+      this.modelOptions = this.initialModelOptions(pick);
+      if (this.skillList.length) { this.skillList = []; this.emit(this.skills); }
+    }
     this.options = { ...this.options, ...this.harness(this.config) };
     this.known = this.notebook.current.revision;
-    return { id: crypto.randomUUID(), epoch: this.engine.open(this.opening(upto), this.options), cwd: this.options.cwd };
+    return { id: crypto.randomUUID(), chat, epoch: this.engineFor(chat.engine).open(this.opening(upto), this.options), cwd: this.options.cwd };
   }
 
   // The first message of an epoch, and of a subagent: the notebook, then the view. It stays out of the prompt, because a new prompt starts a new epoch.
@@ -189,9 +230,18 @@ export class Chat {
   apply(config: AgentConfig): void {
     if (this.closed) return;
     const before = this.harness(this.config), after = this.harness(config);
+    const engineChanged = this.config.chat.engine !== config.chat.engine;
+    const effortChanged = this.config.chat.effort !== config.chat.effort && !this.log.selection;
+    const modelChanged = this.config.chat.model !== config.chat.model;
     this.config = config;
     this.approvals.rearm();
-    const changes = [...before.cwd !== after.cwd ? [`home is now ${after.cwd}`] : [], ...before.append !== after.append ? ["the prompt changed"] : []];
+    const inherited = this.options.defaultPick;
+    if (!engineChanged && modelChanged && !inherited && this.session.chat.engine === config.chat.engine) {
+      this.session.chat = config.chat;
+      if (config.chat.engine === "claude") this.modelOptions = this.initialModelOptions(this.options.pick);
+      this.change();
+    }
+    const changes = [...effortChanged ? ["the configured chat effort changed"] : [], ...engineChanged ? [`the Engine is now ${config.chat.engine}`] : [], ...modelChanged && !engineChanged && inherited ? [`the chat model is now ${config.chat.model}`] : [], ...before.cwd !== after.cwd ? [`home is now ${after.cwd}`] : [], ...before.append !== after.append ? ["the prompt changed"] : []];
     if (!changes.length) return;
     this.record(this.log.append("note", `Config reloaded: ${changes.join(", and ")}.`));
     this.run({ kind: "reload" });
@@ -252,7 +302,7 @@ export class Chat {
       try { this.run({ kind: "report", text, stopped: false, schedule: s.id, record }); } catch (error) { this.fail(error); }
       return "started";
     }
-    if (s.run === "turn" ? this.turn.phase !== "idle" : !canDelegate(this.turn) || this.subagents.scheduled(s.id)) return "wait";
+    if (s.run === "turn" ? !free(this.turn) : !canDelegate(this.turn) || this.subagents.scheduled(s.id)) return "wait";
     if (fire.late) this.record(this.log.append("note", `Schedule ${s.id} was due at ${at} and runs late.`));
     const record = { schedule: s.id, at, result: fire.late ? "late" : "ran" } as const;
     if (s.run === "subagent") {
@@ -284,7 +334,12 @@ export class Chat {
   private read(session: Session): Promise<void> {
     return pump(session.epoch, "epoch", {
       guard: () => session !== this.session || this.closed ? "stop" : "take",
-      session: (id) => this.epochs.record(session.id, id, session.cwd),
+      session: (id) => this.epochs.record(session.id, id, session.cwd, undefined, session.chat.engine),
+      models: (options, pick) => {
+        this.modelOptions = options;
+        if (pick) this.options = { ...this.options, pick };
+        this.change();
+      },
       skills: (skills) => {
         if (JSON.stringify(skills) === JSON.stringify(this.skillList)) return;
         this.skillList = skills;
@@ -295,7 +350,12 @@ export class Chat {
         if (kind === "unii") this.streaming = "";
         this.record(this.log.append(kind, text));
       },
-      end: (event) => this.run({ kind: "ended", done: event.through >= this.sent, error: event.error, usage: event.usage, context: event.context }),
+      end: (event) => {
+        for (const sequence of this.pendingReports.keys()) {
+          if (sequence <= event.through) this.pendingReports.delete(sequence);
+        }
+        this.run({ kind: "ended", done: event.through >= this.sent, error: event.error, usage: event.usage, context: event.context });
+      },
       expectsEvents: () => this.turn.phase !== "stopping" && this.turn.phase !== "failed",
       fail: (error) => this.fail(error),
     });
@@ -303,8 +363,11 @@ export class Chat {
 
   private async stop(session: Session, turn: number): Promise<void> {
     try {
-      await session.epoch.interrupt();
+      const undelivered = await session.epoch.interrupt();
       if (session !== this.session) return;
+      const reports = (undelivered ?? []).flatMap(sequence => this.pendingReports.get(sequence) ?? []);
+      this.deferredReports.unshift(...reports);
+      this.pendingReports.clear();
       this.run({ kind: "interrupted", id: turn });
     } catch (error) {
       if (!this.closed) this.fail(error);
@@ -314,7 +377,7 @@ export class Chat {
   private async check(goal: string, attempt: number, signal: AbortSignal): Promise<void> {
     let met: boolean;
     try {
-      met = await this.engine.checkGoal(goal, block(this.notebook.current) + this.view.goalContext(), signal);
+      met = await this.engineFor(this.session.chat.engine).checkGoal(goal, block(this.notebook.current) + this.view.goalContext(), signal, await this.chatModel());
     } catch (error) {
       if (signal.aborted) return;
       try { this.run({ kind: "checkFailed", attempt, error }); }
@@ -354,7 +417,15 @@ export class Chat {
           else throw error;
         }
         break;
-      case "send": this.sent = this.session.epoch.send(this.inputText(effect.input.text), effect.priority, effect.input.from, effect.input.images); break;
+      case "send": {
+        const send = (input: PendingInput, priority: "now" | "next") => {
+          this.sent = this.session.epoch.send(this.inputText(input.text), priority, input.from, input.images);
+          if (input.report) this.pendingReports.set(this.sent, input);
+        };
+        send(effect.input, effect.priority);
+        for (const report of this.deferredReports.splice(0)) send(report, "next");
+        break;
+      }
       case "batch": void this.rotate(effect.id, effect.attempt, halt.signal); break;
       case "openEpoch":
         this.session = this.open(effect.id);
@@ -387,12 +458,14 @@ export class Chat {
           if (!entry) break;
           this.record(entry);
         } else this.record(this.log.work(effect.text, effect.id));
-        if (effect.id !== null) this.run({ kind: "start", input: { text: effect.text, from: "membr", ...effect.fire ? { fire: effect.fire } : {} }, id: effect.id });
+        const report: PendingInput = { text: effect.text, from: "membr", report: true, fire: effect.fire };
+        if (effect.defer) this.deferredReports.push(report);
+        if (effect.id !== null) this.run({ kind: "start", input: report, id: effect.id });
         break;
     }
   }
 
-  // the tree changed; a line that took Haiku calls makes the compression total new
+  // A new tree line can change the total usage for compression.
   compressed(): void {
     const now = this.tree.usage, shown = this.shownCompression;
     if (shown && now.input === shown.input && now.cacheRead === shown.cacheRead && now.cacheWrite === shown.cacheWrite && now.output === shown.output) return;

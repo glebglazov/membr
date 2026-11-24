@@ -3,12 +3,15 @@
 // Licensed under Apache-2.0. See licenses/UniiChat.txt.
 import fs from "node:fs";
 import path from "node:path";
-import { parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
+import { MODELS, parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
 import { syncDirectory } from "./durable.ts";
 import { Journal } from "./journal.ts";
 
+import type { EngineName } from "./config.ts";
+
 type Turn = { id: number; phase: "running" | "done" };
-type SavedPick = { revision: number; value: Pick };
+type PickSource = { engine: EngineName; inherited: boolean };
+type SavedPick = PickSource & { revision: number; value: Pick };
 type SavedGoal = { revision: number; value: string | null };
 type SavedNotebook = { revision: number; text: string; by: NotebookAuthor; date: string };
 type SavedSchedule = { revision: number; value: Schedule };
@@ -73,15 +76,19 @@ export class Log {
           const parsed = parseEvent({ type: "ask", id: raw.act, tool: allow.tool, input: allow.input });
           if (parsed.type === "ask") this.allowed.push({ tool: parsed.tool, input: parsed.input });
         }
-        if ("pick" in raw) {
-          const pick = raw.pick;
-          if (!ans.ok || pick === null || typeof pick !== "object" || !("revision" in pick) || typeof pick.revision !== "number" || !Number.isSafeInteger(pick.revision) || pick.revision < 1 || !("value" in pick)) throw new Error(`Invalid pick in ${file}`);
-          const saved = { revision: pick.revision, value: parsePick(pick.value) };
-          if (saved.revision > (this.savedPick?.revision ?? 0)) this.savedPick = saved;
-        }
       } else if ("event" in raw && typeof raw.event === "string" && !this.events.has(raw.event)) {
         this.events.add(raw.event);
       } else throw new Error(`Invalid log record in ${file}`);
+      if ("pick" in raw) {
+        const pick = raw.pick;
+        if ("act" in raw && (typeof raw.act !== "string" || !this.answers.get(raw.act)?.ok) || !pick || typeof pick !== "object" || !("revision" in pick) || typeof pick.revision !== "number" || !Number.isSafeInteger(pick.revision) || pick.revision < 1 || !("value" in pick)) throw new Error(`Invalid pick in ${file}`);
+        const value = parsePick(pick.value);
+        // Old picks predate engine names. Claude offered only its three aliases then.
+        const engine = "engine" in pick ? pick.engine : MODELS.includes(value.model) ? "claude" : "codex";
+        const inherited = "inherited" in pick ? pick.inherited : false;
+        if ((engine !== "claude" && engine !== "codex") || typeof inherited !== "boolean") throw new Error(`Invalid pick in ${file}`);
+        if (pick.revision > (this.savedPick?.revision ?? 0)) this.savedPick = { revision: pick.revision, value, engine, inherited };
+      }
       if ("goal" in raw) {
         const goal = raw.goal;
         if (goal === null || typeof goal !== "object" || !("revision" in goal) || typeof goal.revision !== "number" || !Number.isSafeInteger(goal.revision) || goal.revision < 1 || !("value" in goal) || (goal.value !== null && typeof goal.value !== "string")) throw new Error(`Invalid goal in ${file}`);
@@ -189,6 +196,7 @@ export class Log {
     return latest ?? this.count;
   }
   get allows(): readonly AllowRule[] { return this.allowed; }
+  get selection(): SavedPick | null { return this.savedPick; }
   get pick(): Pick | null { return this.savedPick?.value ?? null; }
   get goal(): SavedGoal { return this.savedGoal; }
   get notebook(): Notebook { return this.savedNotebook ?? { revision: 0, text: "", by: null, date: null }; }
@@ -208,7 +216,11 @@ export class Log {
     return this.answers.get(id);
   }
 
-  apply(act: Act, turn: number, refusal?: string, approval?: AllowRule): { answer: Answer; entry: Entry | null; fresh: boolean } {
+  resetPick(engine: EngineName, value: Pick): void {
+    this.write({ event: crypto.randomUUID(), pick: { revision: (this.savedPick?.revision ?? 0) + 1, engine, inherited: true, value } });
+  }
+
+  apply(act: Act, turn: number, refusal?: string, source?: AllowRule | PickSource): { answer: Answer; entry: Entry | null; fresh: boolean } {
     this.journal.check();
     const previous = this.answers.get(act.id);
     if (previous) return { answer: previous, entry: null, fresh: false };
@@ -216,10 +228,10 @@ export class Log {
       ? this.entry("user", act.text, act.images)
       : act.act === "stop" && act.subagent === null ? this.entry("note", "The user stopped the turn.")
       : act.act === "goal" && act.text === null && this.savedGoal.value !== null ? this.entry("note", "Goal halted by the user.") : null;
-    const pick = !refusal && act.act === "pick" ? { revision: (this.savedPick?.revision ?? 0) + 1, value: act.pick } : undefined;
+    const pick = !refusal && act.act === "pick" && source && "engine" in source ? { revision: (this.savedPick?.revision ?? 0) + 1, value: act.pick, ...source } : undefined;
     const goal = !refusal && act.act === "goal" ? { revision: this.savedGoal.revision + 1, value: act.text } : undefined;
-    const approved = !refusal && act.act === "answer" && approval !== undefined;
-    const allow = approved && act.act === "answer" && act.choice === "always" ? approval : undefined;
+    const approved = !refusal && act.act === "answer" && source !== undefined && "tool" in source;
+    const allow = approved && act.act === "answer" && act.choice === "always" ? source : undefined;
     const answer: Answer = entry || pick || goal || approved || !refusal && (act.act === "stop" || act.act === "reload")
       ? { type: "answer", id: act.id, ok: true, entry: entry?.i ?? null }
       : { type: "answer", id: act.id, ok: false, reason: refusal ?? `Act ${act.act} is not available yet` };

@@ -260,3 +260,20 @@ test("subagent logs saved in docs/agent move to docs/subagent once, and stay the
   expect((await second.client.wait("read", 0, (event) => event.id === "again")).entries).toHaveLength(1);
   expect(fs.existsSync(old)).toBe(false);
 });
+
+test("the next turn receives only the subagent reports that Stop did not deliver", async () => {
+  const { client, subagents, main, engine } = await start();
+  await say(client);
+  subagents.spawn([{ name: "reader", task: "Read the index" }]);
+  engine.epochs[1].emit({ ...END, reply: "Found the index" });
+  await client.wait("entry", 0, (event) => event.entry.kind === "work");
+  expect(main.messages.map((m) => m.from)).toEqual(["user", "membr"]);
+  main.onInterrupt = async () => [2];
+  const mark = client.events.length;
+  await stop(client, null);
+  await client.wait("state", mark, (event) => !event.state.busy);
+  await say(client, "Continue");
+  expect(main.messages.slice(2).map((m) => m.from)).toEqual(["user", "membr"]);
+  expect(main.messages[3].text).toBe(main.messages[1].text);
+  expect(client.entries.filter((e) => e.kind === "work")).toHaveLength(1);
+});

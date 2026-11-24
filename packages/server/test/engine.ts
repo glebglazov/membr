@@ -12,7 +12,7 @@ export class FakeEpoch implements Epoch {
   private readonly queue: EngineEvent[] = [];
   private wake: (() => void) | null = null;
   private failure: Error | null = null;
-  onInterrupt: () => Promise<void> = async () => {};
+  onInterrupt: Epoch["interrupt"] = async () => {};
   onPick: (pick: Pick) => Promise<void> = async () => {};
 
   constructor(readonly view: string, readonly options: EpochOptions, private readonly script: (epoch: FakeEpoch, message: Message) => void) {}
@@ -27,7 +27,7 @@ export class FakeEpoch implements Epoch {
 
   emit(...events: EngineEvent[]): void { this.queue.push(...events.map((event) => event.kind === "end" && event.through === 0 ? { ...event, through: this.messages.length } : event)); this.wake?.(); }
   fail(error: Error): void { this.failure = error; this.wake?.(); }
-  async interrupt(): Promise<void> { this.interrupts++; await this.onInterrupt(); }
+  async interrupt(): ReturnType<Epoch["interrupt"]> { this.interrupts++; return this.onInterrupt(); }
   async pick(pick: Pick): Promise<void> { this.picks.push(pick); await this.onPick(pick); }
   close(): void { this.closed = true; this.wake?.(); }
   get events(): AsyncIterable<EngineEvent> { return this.stream(); }
@@ -58,13 +58,18 @@ export class FakeEngine implements Engine {
     if (this.skills.length) epoch.emit({ kind: "skills", skills: this.skills });
     return epoch;
   }
+  readonly compactModels: Array<string | undefined> = [];
+  readonly goalModels: Array<string | undefined> = [];
+  readonly timeModels: Array<string | undefined> = [];
   compactUsage: Usage = NO_USAGE;
-  async compact(_prompt: string): Promise<Compaction> { return { line: "A compacted message.", usage: this.compactUsage }; }
-  async checkGoal(goal: string, chat: string, signal: AbortSignal): Promise<boolean> {
+  async compact(_prompt: string, model?: string): Promise<Compaction> { this.compactModels.push(model); return { line: "A compacted message.", usage: this.compactUsage }; }
+  async checkGoal(goal: string, chat: string, signal: AbortSignal, model?: string): Promise<boolean> {
+    this.goalModels.push(model);
     this.checks.push({ goal, chat, signal });
     return this.onCheck(goal, chat, signal);
   }
-  async when(text: string, zone: string, now: Date): Promise<{ when: Time; phrase: string }> {
+  async when(text: string, zone: string, now: Date, model?: string): Promise<{ when: Time; phrase: string }> {
+    this.timeModels.push(model);
     this.whens.push({ text, zone, now });
     return this.onWhen(text, zone, now);
   }

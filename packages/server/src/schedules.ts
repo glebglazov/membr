@@ -69,7 +69,7 @@ export class Schedules {
   private poked = false;
   private closed = false;
 
-  constructor(private readonly log: Log, private readonly engine: Engine, private readonly chat: ChatPort, private readonly emit: (event: Event) => void, private readonly clock: Clock = systemClock) {
+  constructor(private readonly log: Log, private readonly engine: Pick<Engine, "when">, private readonly chat: ChatPort, private readonly emit: (event: Event) => void, private readonly clock: Clock = systemClock) {
     this.watcher = new Watcher(chat.store, () => this.chat.home(), (id, event) => this.deliver(id, event), () => this.emit(this.event), clock);
     this.tools = {
       create: (spec) => {

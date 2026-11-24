@@ -13,13 +13,13 @@ import type { ScheduleTools } from "./schedules.ts";
 import type { NotebookTools } from "./notebook.ts";
 import type { MemoryTools } from "./memory.ts";
 import type { Image } from "./images.ts";
-import { NOTEBOOK_CAP, WATCH_QUIET, parseScheduleSpec, parseTime, type Skill, type Time } from "@membr/protocol";
+import { EFFORTS, NOTEBOOK_CAP, WATCH_QUIET, parseScheduleSpec, parseTime, type Skill, type Time, type PickOptions } from "@membr/protocol";
 
 declare const MEMBR_STANDALONE: boolean | undefined;
 
 const CLI_PATH = process.env.MEMBR_CLAUDE_CLI ?? (typeof MEMBR_STANDALONE === "undefined" ? undefined : "claude");
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export { EFFORTS };
 export type Effort = typeof EFFORTS[number];
 
 // the user's choice of model, effort and fast mode
@@ -30,6 +30,8 @@ export type Ask = (tool: string, input: Record<string, unknown>, signal?: AbortS
 
 export type EpochOptions = {
   pick: Pick;
+  // Discovery may adjust the initial default to a supported effort.
+  defaultPick?: boolean;
   // added to Claude Code's own system prompt
   append: string;
   cwd: string;
@@ -75,6 +77,7 @@ export type EngineEvent =
   | { kind: "compacted" }
   // the harness's skills, in full: each event replaces the earlier list
   | { kind: "skills"; skills: Skill[] }
+  | ({ kind: "models"; pick?: Pick } & Required<PickOptions>)
   | { kind: "end"; reply: string; error: string | null; usage: Usage; context: Context; fast: Fast | null; through: number };
 
 // whether fast mode serves the session, and why not: "preference" means the
@@ -82,12 +85,15 @@ export type EngineEvent =
 export type Fast = { state: "off" | "on" | "cooldown"; blocked: string | null };
 
 export interface Epoch {
+  // Codex resolves its default model in the agent’s home when it opens the thread.
+  readonly defaultModel?: Promise<string>;
   // The returned sequence identifies input; end.through completes that prefix.
   send(text: string, priority: Priority, from: From, images?: Image[]): number;
   // one reader only: the events of every turn of the epoch, in order
   events: AsyncIterable<EngineEvent>;
   // Resolves after current input ends or is cancelled. The epoch stays open.
-  interrupt(): Promise<void>;
+  // Returns the sequence numbers of undelivered membr inputs that must reach the next turn.
+  interrupt(): Promise<void | number[]>;
   pick(pick: Pick): Promise<void>;
   close(): void;
 }
@@ -102,18 +108,18 @@ export type Account = {
 
 export interface Engine {
   open(view: string, options: EpochOptions): Epoch;
-  compact(prompt: string): Promise<Compaction>;
-  checkGoal(goal: string, chat: string, signal: AbortSignal): Promise<boolean>;
+  compact(prompt: string, model?: string, effort?: Effort): Promise<Compaction>;
+  checkGoal(goal: string, chat: string, signal: AbortSignal, model?: string): Promise<boolean>;
   // the time words of a text as a Time, and those exact words; throws on an answer it cannot read
-  when(text: string, zone: string, now: Date): Promise<{ when: Time; phrase: string }>;
+  when(text: string, zone: string, now: Date, model?: string): Promise<{ when: Time; phrase: string }>;
   account(): Promise<Account>;
   deleteSession(session: string, cwd?: string): Promise<void>;
 }
 
 // Ported from UniiChat Server.ts at 0500bf6 (Apache-2.0).
-const GOAL = "You check a goal. Below is a chat between a user and Unii, an AI agent: its older messages as summary lines (id+n|text), then its latest messages whole, then the goal the user set with /goal. Answer yes if the chat shows the goal fully satisfied now, else no. Write that one word, nothing else.";
+export const GOAL = "You check a goal. Below is a chat between a user and Unii, an AI agent: its older messages as summary lines (id+n|text), then its latest messages whole, then the goal the user set with /goal. Answer yes if the chat shows the goal fully satisfied now, else no. Write that one word, nothing else.";
 
-const WHEN = `You read a time out of a user's words. The text holds a time phrase and a task. Answer with JSON only, with no other text and no code fence:
+export const WHEN = `You read a time out of a user's words. The text holds a time phrase and a task. Answer with JSON only, with no other text and no code fence:
 
 {"phrase": "<the exact time words, copied from the text>", "when": {"kind": "cron", "expr": "<5-field cron>", "zone": "<zone>"} | {"kind": "once", "at": "<ISO instant, written with Z>"}}
 
@@ -249,8 +255,7 @@ export function scheduleTool(schedules: ScheduleTools) {
     });
 }
 
-function open(view: string, options: EpochOptions): Epoch {
-  const inbox = new Inbox();
+export function memoryTools(options: EpochOptions) {
   const memory = options.memory;
   const subagents = options.subagents;
   const schedules = options.schedules;
@@ -272,7 +277,13 @@ function open(view: string, options: EpochOptions): Epoch {
     ] : []),
     ...(schedules ? [{ def: scheduleTool(schedules) }] : []),
   ] : [];
-  const mcpServers = memory ? { memory: createSdkMcpServer({ name: "memory", version: "1", tools: defs.map(({ def }) => def) }) } : undefined;
+  return defs;
+}
+
+function open(view: string, options: EpochOptions): Epoch {
+  const inbox = new Inbox();
+  const defs = memoryTools(options);
+  const mcpServers = options.memory ? { memory: createSdkMcpServer({ name: "memory", version: "1", tools: defs.map(({ def }) => def) }) } : undefined;
   const freeTools = defs.filter(({ free }) => free).map(({ def }) => `mcp__memory__${def.name}`);
   const session = query({
     prompt: inbox,
@@ -479,7 +490,7 @@ function usageOf(result: Extract<SDKMessage, { type: "result" }>): Usage {
   };
 }
 
-async function compact(prompt: string): Promise<Compaction> {
+async function compact(prompt: string, model = "haiku", effort?: Effort): Promise<Compaction> {
   const inbox = new Inbox();
   inbox.push(message(prompt, "next", "membr"));
   inbox.end();
@@ -488,7 +499,8 @@ async function compact(prompt: string): Promise<Compaction> {
     options: {
       pathToClaudeCodeExecutable: CLI_PATH,
       env: env(),
-      model: "haiku",
+      model,
+      ...(effort && { effort }),
       systemPrompt: COMPACTION,
       tools: [],
       settingSources: [],
@@ -508,7 +520,7 @@ async function compact(prompt: string): Promise<Compaction> {
   throw new Error("compaction ended with no result");
 }
 
-async function checkGoal(goal: string, chat: string, signal: AbortSignal): Promise<boolean> {
+async function checkGoal(goal: string, chat: string, signal: AbortSignal, model = "haiku"): Promise<boolean> {
   signal.throwIfAborted();
   const abort = new AbortController();
   const cancel = () => abort.abort(signal.reason);
@@ -522,7 +534,7 @@ async function checkGoal(goal: string, chat: string, signal: AbortSignal): Promi
       pathToClaudeCodeExecutable: CLI_PATH,
       abortController: abort,
       env: env(),
-      model: "haiku",
+      model,
       systemPrompt: GOAL,
       tools: [],
       settingSources: [],
@@ -543,7 +555,7 @@ async function checkGoal(goal: string, chat: string, signal: AbortSignal): Promi
   }
 }
 
-async function when(text: string, zone: string, now: Date): Promise<{ when: Time; phrase: string }> {
+async function when(text: string, zone: string, now: Date, model = "haiku"): Promise<{ when: Time; phrase: string }> {
   const inbox = new Inbox();
   inbox.push(message(`Zone: ${zone}\nNow: ${now.toISOString()}\nText: ${text}`, "next", "membr"));
   inbox.end();
@@ -552,7 +564,7 @@ async function when(text: string, zone: string, now: Date): Promise<{ when: Time
     options: {
       pathToClaudeCodeExecutable: CLI_PATH,
       env: env(),
-      model: "haiku",
+      model,
       systemPrompt: WHEN,
       tools: [],
       settingSources: [],
@@ -572,7 +584,7 @@ async function when(text: string, zone: string, now: Date): Promise<{ when: Time
   }
 }
 
-function readWhen(answer: string): { when: Time; phrase: string } {
+export function readWhen(answer: string): { when: Time; phrase: string } {
   let json: unknown;
   try { json = JSON.parse(answer.trim()); } catch { throw new Error(`The model did not answer with JSON: ${answer.slice(0, 200)}`); }
   try {

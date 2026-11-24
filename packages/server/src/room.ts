@@ -3,11 +3,12 @@ import { VERSION, isScheduleAct, parseClientMessage, type AgentInfo, type Client
 import { Log } from "./log.ts";
 import { Epochs } from "./epochs.ts";
 import { Chat } from "./chat.ts";
+import { codex } from "./codex.ts";
 import { claude, type Engine, type EpochOptions } from "./engine.ts";
 import { Tree } from "./tree.ts";
 import { Imports } from "./import.ts";
 import { Memory } from "./memory.ts";
-import type { AgentConfig } from "./config.ts";
+import type { AgentConfig, EngineName } from "./config.ts";
 import { imagePath, IMAGE_COUNT, storeImage } from "./images.ts";
 import { cleanupEpochs } from "./export-cleanup.ts";
 import type { Clock } from "./clock.ts";
@@ -16,7 +17,7 @@ import type { Clock } from "./clock.ts";
 export type Client = { send(data: string): unknown; close(code?: number, reason?: string): void };
 
 export type RoomOptions = {
-  config: AgentConfig; store: string; engine?: Engine; epoch?: Partial<EpochOptions>; clock?: Clock;
+  config: AgentConfig; store: string; engine?: Engine; engines?: Record<EngineName, Engine>; epoch?: Partial<EpochOptions>; clock?: Clock;
   // reloads config.json for every room; null when it loaded, else the reason it did not
   reloadAll: () => string | null;
   // the room's busy state may have changed, so the hub's agent list may be new
@@ -40,18 +41,19 @@ export class Room {
     this.config = options.config;
     fs.mkdirSync(options.store, { recursive: true });
     fs.mkdirSync(options.config.home, { recursive: true });
-    const engine = options.engine ?? claude;
+    const engines = options.engines ?? { claude, codex };
+    const engineFor = (name: EngineName) => options.engine ?? engines[name];
     this.log = new Log(options.store);
     const epochs = new Epochs(options.store);
     let tree: Tree | undefined, chat: Chat | undefined;
     try {
-      tree = new Tree(options.store, this.log, engine);
+      tree = new Tree(options.store, this.log, { compact: (prompt) => engineFor(this.config.compression.engine).compact(prompt, this.config.compression.model, this.config.compression.effort) });
       this.memory = new Memory(this.log, tree, options.store);
       chat = new Chat(this.log, epochs, tree, this.memory, options.store, (event) => {
         if (event.type === "entry") tree?.sync();
         this.broadcast(event);
         if (event.type === "state") options.changed();
-      }, options.engine, options.epoch, options.config, options.reloadAll, options.clock);
+      }, engineFor, options.epoch, options.config, options.reloadAll, options.clock);
       this.imports = new Imports(this.log, tree, (event) => this.broadcast(event), (entries) => chat!.imported(entries));
       tree.onChange = () => { this.imports.changed(); chat?.compressed(); };
     } catch (error) {
@@ -61,7 +63,7 @@ export class Room {
     }
     this.tree = tree;
     this.chat = chat;
-    const purge = () => void cleanupEpochs(epochs, engine, this.chat.activeEpoch, Date.now(), this.config.home).catch((error) => console.error(`membr: session cleanup of ${this.name} failed`, error));
+    const purge = () => void cleanupEpochs(epochs, engineFor, this.chat.activeEpoch, Date.now(), this.config.home).catch((error) => console.error(`membr: session cleanup of ${this.name} failed`, error));
     purge();
     this.cleanupTimer = setInterval(purge, 86_400_000);
   }

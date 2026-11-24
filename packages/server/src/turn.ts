@@ -1,17 +1,18 @@
-import { epochLimit, type Act, type ChatStatus, type Entry, type State, type Usage } from "@membr/protocol";
+import { epochLimit, pickRefusal, type PickOptions, type Act, type ChatStatus, type Entry, type State, type Usage } from "@membr/protocol";
 import type { Context, From, Priority } from "./engine.ts";
 import type { Image } from "./images.ts";
 import type { FireRecord, Log } from "./log.ts";
 
 // fire marks an input a schedule sent while nobody was at the screen.
 export type FireTag = { schedule: string };
-export type PendingInput = { text: string; from: From; images?: Image[]; fire?: FireTag };
+export type PendingInput = { text: string; from: From; images?: Image[]; fire?: FireTag; report?: true };
 // reopen marks a new home or new rules that the open epoch does not have yet, or an epoch too full for more turns.
 export type Turn = { attempt: number; reopen?: true } & (
   | { phase: "idle" }
   | { phase: "running" | "stopping"; id: number; scheduled?: string }
   | { phase: "summaries"; id: number; pending: PendingInput[] }
   | { phase: "checking"; revision: number; goal: string; scheduled?: string }
+  // the last turn failed and its epoch is closed; the next input opens a new epoch
   | { phase: "failed"; reason: string }
   | { phase: "closing" | "closed" }
 );
@@ -50,9 +51,8 @@ export type Effect =
   | { kind: "note"; text: string }
   | { kind: "completeGoal"; revision: number }
   | { kind: "continueGoal"; text: string }
-  | { kind: "work"; text: string; id: number | null; fire?: FireTag; record?: FireRecord };
+  | { kind: "work"; text: string; id: number | null; defer?: true; fire?: FireTag; record?: FireRecord };
 export type Transition = { turn: Turn; effects: Effect[] };
-const MODELS: readonly string[] = ["opus", "sonnet", "haiku"];
 const GOAL_NO = "The goal isn't satisfied yet: keep working.";
 const FULL = "The epoch was full, so membr opened a new one. Send your message again.";
 
@@ -70,13 +70,15 @@ export function status(turn: Turn, ending: "done" | "failed" | null, asking: boo
 }
 export function busy(turn: Turn): boolean { return turn.phase === "running" || turn.phase === "stopping" || turn.phase === "summaries" || turn.phase === "checking"; }
 export function wait(turn: Turn): State["wait"] { return turn.phase === "summaries" ? "summaries" : turn.phase === "checking" ? "goal" : turn.phase === "stopping" ? "Stopping" : ""; }
-export function canDelegate(turn: Turn): boolean { return !closed(turn) && turn.phase !== "stopping" && turn.phase !== "failed"; }
+export function canDelegate(turn: Turn): boolean { return !closed(turn) && turn.phase !== "stopping"; }
+// No turn runs: new input starts one.
+export function free(turn: Turn): boolean { return turn.phase === "idle" || turn.phase === "failed"; }
 export function canAsk(turn: Turn): boolean { return canDelegate(turn); }
 // A turn is scheduled while every input in it carried a fire tag. Its asks then have a time limit.
 export function unattended(turn: Turn): boolean { return turn.phase === "running" && turn.scheduled !== undefined; }
 const tagged = (schedule: string | undefined): { scheduled?: string } => schedule === undefined ? {} : { scheduled: schedule };
-export function refusal(turn: Turn, act: Act): string | undefined {
-  return closed(turn) ? "The chat is closed" : turn.phase === "failed" ? turn.reason : turn.phase === "stopping" && act.act === "say" ? "The turn is stopping. Send the message again with a new act id." : act.act === "pick" && !MODELS.includes(act.pick.model) ? `Model ${act.pick.model} is not offered` : undefined;
+export function refusal(turn: Turn, act: Act, options: PickOptions = {}): string | undefined {
+  return closed(turn) ? "The chat is closed" : turn.phase === "stopping" && act.act === "say" ? "The turn is stopping. Send the message again with a new act id." : act.act === "pick" ? pickRefusal(act.pick, options) : undefined;
 }
 
 const reopen = (id: number): Effect[] => [{ kind: "closeEpoch" }, { kind: "openEpoch", id }];
@@ -99,8 +101,9 @@ function step(turn: Turn, input: Input, facts: Facts): Transition {
     case "idle": return { turn: idle, effects: [] };
     case "state": return { turn, effects: [{ kind: "state" }] };
     case "actFailed":
-      return { turn: input.say && turn.phase === "idle" ? { phase: "running", id: input.id, attempt: turn.attempt } : turn, effects: [{ kind: "dispatch", input: { kind: "fail", error: input.error } }] };
+      return { turn: input.say && free(turn) ? { phase: "running", id: input.id, attempt: turn.attempt } : turn, effects: [{ kind: "dispatch", input: { kind: "fail", error: input.error } }] };
     case "start": {
+      if (turn.phase === "failed") return step({ phase: "idle", reopen: true, attempt: turn.attempt }, input, facts);
       if (turn.phase === "summaries") return { turn: { ...turn, pending: [...turn.pending, input.input] }, effects: [] };
       let batch = false;
       if (turn.phase === "idle") {
@@ -162,8 +165,8 @@ function step(turn: Turn, input: Input, facts: Facts): Transition {
     case "report": {
       if (closed(turn)) return { turn, effects: [] };
       if (!input.stopped && turn.phase === "checking") return { turn, effects: [{ kind: "halt" }, { kind: "dispatch", input: { kind: "idle" } }, { kind: "dispatch", input }] };
-      const deliver = !input.stopped && (turn.phase === "idle" || turn.phase === "running" || turn.phase === "summaries");
-      return { turn, effects: [{ kind: "work", text: input.text, id: deliver ? turnId(turn, facts.count) : null, ...input.schedule === undefined ? {} : { fire: { schedule: input.schedule } }, ...input.record ? { record: input.record } : {} }] };
+      const deliver = !input.stopped && (free(turn) || turn.phase === "running" || turn.phase === "summaries");
+      return { turn, effects: [{ kind: "work", text: input.text, id: deliver ? turnId(turn, facts.count) : null, ...(!input.stopped && turn.phase === "stopping" ? { defer: true as const } : {}), ...input.schedule === undefined ? {} : { fire: { schedule: input.schedule } }, ...input.record ? { record: input.record } : {} }] };
     }
     case "fail": {
       if (closed(turn) || turn.phase === "failed") return { turn, effects: [] };

@@ -258,3 +258,49 @@ test("pick recovery follows revision when daily files sort in reverse order", as
   await connect(again);
   expect(again.engine.epochs[0].options.pick).toEqual(OPUS);
 });
+
+test("an explicit model survives a restart until reset, then follows config after an effort change", async () => {
+  const before = serve();
+  const a = await connect(before);
+  a.act({ type: "act", act: "pick", pick: OPUS, id: "pin" });
+  expect((await a.wait("answer")).ok).toBe(true);
+  before.close();
+
+  const config = path.join(before.dir, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ agents: { default: { chat: { engine: "claude", model: "haiku" } } } }));
+  const middle = serve(before.dir), b = await connect(middle);
+  expect((await b.wait("state")).state.pick).toEqual(OPUS);
+  b.act({ type: "act", act: "pick", pick: HAIKU, modelAction: "reset", id: "reset" });
+  expect((await b.wait("answer", 0, event => event.id === "reset")).ok).toBe(true);
+  b.act({ type: "act", act: "pick", pick: { ...HAIKU, effort: "medium" }, modelAction: "keep", id: "effort" });
+  expect((await b.wait("answer", 0, event => event.id === "effort")).ok).toBe(true);
+  middle.close();
+
+  fs.writeFileSync(config, JSON.stringify({ agents: { default: { chat: { engine: "claude", model: "claude-custom" } } } }));
+  const after = serve(before.dir), c = await connect(after);
+  const state = (await c.wait("state")).state;
+  expect(state.pick).toEqual({ model: "claude-custom", effort: "medium", fast: false });
+  expect(state.models).toContain("claude-custom");
+});
+
+test("switching Engines clears a legacy model pick through a restart and a switch back", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "membr-legacy-pick-"));
+  const main = path.join(defaultStore(dir), "main");
+  fs.mkdirSync(main, { recursive: true });
+  fs.writeFileSync(path.join(main, "2025-01-01.jsonl"), JSON.stringify({
+    act: "legacy", ans: { type: "answer", id: "legacy", ok: true, entry: null }, pick: { revision: 1, value: OPUS },
+  }) + "\n");
+  const before = serve(dir);
+  expect(before.engine.epochs[0].options.pick).toEqual(OPUS);
+  before.close();
+
+  const config = path.join(dir, "config.json");
+  fs.writeFileSync(config, JSON.stringify({ agents: { default: { chat: { engine: "codex", model: "gpt-custom" } } } }));
+  const middle = serve(dir);
+  expect(middle.engine.epochs[0].options.pick.model).toBe("gpt-custom");
+  middle.close();
+
+  fs.writeFileSync(config, "{}");
+  const after = serve(dir);
+  expect(after.engine.epochs[0].options.pick.model).toBe("sonnet");
+});

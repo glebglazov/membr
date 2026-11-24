@@ -57,7 +57,7 @@ test("an agent is read with its name, a prompt string or list of lines, and its 
   writeConfig(dir, { agents: { research: { prompt: ["You research.", "", "Cite sources."] }, notes: { prompt: "Take notes." } } });
   const config = readConfig(dir);
   expect([...config.agents.keys()]).toEqual(["default", "research", "notes"]);
-  expect(config.agents.get("research")).toEqual({ name: "research", home: path.join(dir, "agents", "research", "home"), prompt: "You research.\n\nCite sources.", common: COMMON_PROMPT, approvalTimeout: 600_000 });
+  expect(config.agents.get("research")).toEqual({ name: "research", chat: { engine: "claude", model: "sonnet" }, compression: { engine: "claude", model: "haiku" }, home: path.join(dir, "agents", "research", "home"), prompt: "You research.\n\nCite sources.", common: COMMON_PROMPT, approvalTimeout: 600_000 });
   expect(config.agents.get("notes")!.prompt).toBe("Take notes.");
   expect(config.agents.get("default")!.prompt).toBe("");
 });
@@ -349,4 +349,102 @@ test("a message sent during a goal check after a reload goes to the new epoch on
   expect(engine.epochs[1].options.cwd).toBe(vault);
   expect(engine.epochs[1].messages.map((message) => message.text)).toEqual(["A correction"]);
   expect(engine.epochs[1].view).not.toContain("A correction");
+});
+
+test("an agent can select an Engine and model for chat and a separate pair for compression", async () => {
+  for (const chat of ["claude", "codex"] as const) {
+    for (const helper of ["claude", "codex"] as const) {
+      const dir = directory();
+      const chatModel = chat === "claude" ? "opus" : "gpt-6.2-astra";
+      const compressionModel = helper === "claude" ? "haiku" : "gpt-6.2-sol";
+      writeDefault(dir, { chat: { engine: chat, model: chatModel }, compression: { engine: helper, model: compressionModel } });
+      const engines = { claude: new FakeEngine(), codex: new FakeEngine() };
+      engines[helper].compactUsage = { input: 42, output: 5, cacheRead: 0, cacheWrite: 0 };
+      const hub = serveHub({ dir, port: 0, engines });
+      hubs.push(hub);
+      const client = await TestClient.connect(hub.server.url.href.replace("http:", "ws:") + "ws", { token: hub.token });
+      clients.push(client);
+      await client.wait("ready");
+      expect(engines[chat].epochs).toHaveLength(1);
+      expect(engines[chat].epochs[0].options.pick.model).toBe(chatModel);
+      client.read({ type: "read", read: "when", id: "time", text: "tomorrow read it", zone: "UTC" });
+      await client.wait("error", 0, (e) => e.id === "time");
+      expect(engines[chat].timeModels).toEqual([chatModel]);
+      expect(engines[chat === "claude" ? "codex" : "claude"].whens).toHaveLength(0);
+      client.act({ type: "act", act: "goal", id: "goal", text: "Answer the long message." });
+      await client.wait("answer", 0, e => e.id === "goal");
+      const mark = client.events.length;
+      client.act({ type: "act", act: "say", id: "long", text: "Remember this tree. ".repeat(40) });
+      await client.wait("answer", mark, e => e.id === "long");
+      await client.wait("state", mark, e => (e.state.compression?.input ?? 0) >= 42);
+      engines[chat].epochs[0].emit(END);
+      await client.wait("state", mark, e => e.state.goal === null && !e.state.busy);
+      expect(engines[chat].goalModels).toEqual([chatModel]);
+      expect(new Set(engines[helper].compactModels)).toEqual(new Set([compressionModel]));
+      expect(engines[chat === "claude" ? "codex" : "claude"].checks).toHaveLength(0);
+      client.close();
+      await hub.close();
+    }
+  }
+});
+
+test("chat Engine reload waits for the active turn and starts Codex with the same store", async () => {
+  const dir = directory();
+  const engines = { claude: new FakeEngine(), codex: new FakeEngine() };
+  const hub = serveHub({ dir, port: 0, engines });
+  hubs.push(hub);
+  const client = await TestClient.connect(hub.server.url.href.replace("http:", "ws:") + "ws", { token: hub.token });
+  clients.push(client);
+  await client.wait("ready");
+  client.act({ type: "act", act: "say", id: "before", text: "Remember elm." });
+  await client.wait("state", 0, (e) => e.state.busy);
+  writeDefault(dir, { chat: { engine: "codex", model: "default" } });
+  expect(await reload(client)).toMatchObject({ ok: true });
+  expect(engines.codex.epochs).toHaveLength(0);
+  engines.claude.epochs[0].emit(END);
+  await client.wait("state", 0, (e) => e.state.pick?.model === "default");
+  expect(engines.codex.epochs[0].view).toContain("Remember elm.");
+  expect(agentOf(dir).compression).toEqual({ engine: "claude", model: "haiku" });
+  const records = Object.values(JSON.parse(fs.readFileSync(path.join(defaultStore(dir), "epochs.json"), "utf8")));
+  expect(records).toMatchObject([{ engine: "claude" }, { engine: "codex" }]);
+});
+
+test("resetting the chat model restores config across reload and restart", async () => {
+  const dir = directory();
+  const chat = (model: string) => writeDefault(dir, { chat: { engine: "claude", model } });
+  chat("haiku");
+  const { hub, client } = await serve(dir);
+  const pick = async (model: string, modelAction?: "keep" | "reset") => {
+    const id = crypto.randomUUID();
+    client.act({ type: "act", act: "pick", id, pick: { model, effort: "low", fast: false }, modelAction });
+    expect(await client.wait("answer", 0, e => e.id === id)).toMatchObject({ ok: true });
+  };
+  await pick("opus");
+  chat("sonnet");
+  await reload(client);
+  const changed = await client.wait("state", 0, e => e.state.defaultModel === "sonnet");
+  expect(changed.state.pick?.model).toBe("opus");
+  await pick("sonnet", "reset");
+  await pick("sonnet", "keep");
+  client.close();
+  await hub.close();
+  chat("haiku");
+  const restarted = await serve(dir);
+  const current = await restarted.client.wait("state");
+  expect(current.state.pick).toMatchObject({ model: "haiku", effort: "low" });
+});
+
+test("a chat Engine switch clears a saved model when the agent switches back", async () => {
+  const dir = directory();
+  const { client, hub } = await serve(dir);
+  client.act({ type: "act", act: "pick", id: "override", pick: { model: "opus", effort: "low", fast: false } });
+  expect(await client.wait("answer", 0, e => e.id === "override")).toMatchObject({ ok: true });
+  writeDefault(dir, { chat: { engine: "codex", model: "default" } });
+  await reload(client);
+  await client.wait("state", 0, e => e.state.pick?.model === "default");
+  client.close();
+  await hub.close();
+  writeDefault(dir, { chat: { engine: "claude", model: "haiku" } });
+  const restarted = await serve(dir);
+  expect((await restarted.client.wait("state")).state.pick?.model).toBe("haiku");
 });

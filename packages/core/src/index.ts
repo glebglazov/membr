@@ -1,7 +1,7 @@
 // Adapted from UniiChat View.ts at commit 0500bf6. Copyright 2026 Higher Order Company.
 // Licensed under Apache-2.0. See licenses/UniiChat.txt.
 import { brief, type Brief } from "./briefs.ts";
-import { epochLimit, type AgentInfo, type ImportInput, type ImportEstimate, type ImportStatus, type Act, type Entry, type Event, type MemoryLine, type Notebook, type Part, type Pick, type Read, type ScheduleSpec, type ScheduleView, type Skill, type Time, type State, type Usage, type When, type Context } from "@membr/protocol";
+import { MODELS, offeredEfforts, offersFast, pickRefusal, epochLimit, type AgentInfo, type ImportInput, type ImportEstimate, type ImportStatus, type Act, type Entry, type Event, type MemoryLine, type Notebook, type Part, type Pick, type Read, type ScheduleSpec, type ScheduleView, type Skill, type Time, type State, type Usage, type When, type Context } from "@membr/protocol";
 
 export type Attachment = { id: string; name: string; type: string; data: string };
 export type Upload = { id: string; text: string; images: Attachment[] };
@@ -320,11 +320,32 @@ export function act(model: Model, input: Input): { model: Model; acts: Act[]; re
     return post(model, [{ type: "act", act: "answer", id: input.id, approval: input.approval, choice: input.choice }]);
   }
   const pick = effectivePick(model);
-  return pick ? post(model, [{ type: "act", act: "pick", id: input.id, pick: { ...pick, ...input.change } }]) : output({ ...model, error: "The pick is not available yet." });
+  if (!pick) return output({ ...model, error: "The pick is not available yet." });
+  const configured = model.state.defaultModel;
+  const modelAction = configured === undefined ? undefined
+    : input.change.model === "default" ? "reset"
+    : input.change.model === undefined ? "keep" : undefined;
+  const next = { ...pick, ...input.change };
+  if (modelAction === "reset" && configured !== undefined) next.model = configured;
+  const changes: string[] = [];
+  if (next.model !== pick.model && input.change.effort === undefined && input.change.fast === undefined) {
+    const efforts = offeredEfforts(model.state, next.model);
+    if (!efforts.includes(next.effort) && efforts.length) {
+      next.effort = efforts[0];
+      changes.push(`effort from ${pick.effort} to ${next.effort}`);
+    }
+    if (next.fast && !offersFast(model.state, next.model)) {
+      next.fast = false;
+      changes.push("speed from fast to normal");
+    }
+  }
+  const error = pickRefusal(next, model.state);
+  if (error) return output({ ...model, error });
+  const info = changes.length ? `Switching to ${next.model} changes ${changes.join(" and ")}.` : model.info;
+  return post({ ...model, info }, [{ type: "act", act: "pick", id: input.id, pick: next, ...(modelAction && { modelAction }) }]);
 }
 
-export const MODELS = ["opus", "sonnet", "haiku"];
-export const EFFORTS: Pick["effort"][] = ["low", "medium", "high", "xhigh", "max"];
+export { MODELS, EFFORTS, offeredEfforts, offersFast } from "@membr/protocol";
 export type Command = { name: string; hint: string; description: string };
 // membr's own commands. A skill with the same name is hidden behind them.
 export const COMMANDS: Command[] = [
@@ -470,16 +491,23 @@ function command(model: Model, input: Extract<Input, { type: "send" }>): ReturnT
       ]) : fail("Use /goal <message>.");
     case "/halt": return argument ? fail("Use /halt without an argument.") : post(model, [{ type: "act", act: "goal", id: input.id, text: null }]);
     case "/stop": return /\s/.test(argument) ? fail("Use /stop [name].") : act(model, { type: "stop", id: input.id, subagent: argument || null });
-    case "/model":
-      if (!argument) return info(`Models: ${MODELS.join(", ")}.`);
-      return MODELS.includes(argument) ? act(model, { type: "pick", id: input.id, change: { model: argument } }) : fail(`Choose a model: ${MODELS.join(", ")}.`);
+    case "/model": {
+      const models = model.state.models ?? MODELS;
+      if (!argument) {
+        const configured = model.state.defaultModel;
+        return info(`Models: ${models.join(", ")}.` + (configured ? ` Configured model: ${configured}. Use /model default to restore it.` : ""));
+      }
+      if (argument === "default" && model.state.defaultModel) return act(model, { type: "pick", id: input.id, change: { model: "default" } });
+      return models.includes(argument) ? act(model, { type: "pick", id: input.id, change: { model: argument } }) : fail(`Choose a model: ${models.join(", ")}.`);
+    }
     case "/effort": {
-      if (!argument) return info(`Effort levels: ${EFFORTS.join(", ")}.`);
-      const effort = EFFORTS.find((value) => value === argument);
-      return effort ? act(model, { type: "pick", id: input.id, change: { effort } }) : fail(`Choose an effort: ${EFFORTS.join(", ")}.`);
+      const efforts = offeredEfforts(model.state, effectivePick(model)?.model ?? "");
+      if (!argument) return info(`Effort levels: ${efforts.join(", ")}.`);
+      const effort = efforts.find((value) => value === argument);
+      return effort ? act(model, { type: "pick", id: input.id, change: { effort } }) : fail(`Choose an effort: ${efforts.join(", ")}.`);
     }
     case "/speed":
-      if (!argument) return info("Speeds: normal, fast.");
+      if (!argument) return info(offersFast(model.state, effectivePick(model)?.model ?? "") ? "Speeds: normal, fast." : "Speeds: normal.");
       return argument === "normal" || argument === "fast" ? act(model, { type: "pick", id: input.id, change: { fast: argument === "fast" } }) : fail("Choose a speed: normal, fast.");
     case "/fold": return argument ? fail("Use /fold without an argument.") : act(model, { type: "fold" });
     case "/tree": return argument ? fail("Use /tree without an argument.") : act(model, { type: "page", page: "tree" });

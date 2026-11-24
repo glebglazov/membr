@@ -8,6 +8,9 @@ membr is a set of chats with agents whose memory keeps every message. One hub se
 One chat that never ends, with a name, its own store, its own home and its own prompt. An agent exists when config.json has an entry for it under `agents`. The agent `default` always exists. Its web app is at `/membr/<name>/`.
 _Avoid_: bot, persona, chat (for the whole thing)
 
+**Engine**:
+The implementation that runs Claude Code or Codex for membr. An agent selects an Engine and model for chat turns. Subagents, goal checks and schedule time parsing use the current chat selection. The agent selects its compression Engine and model separately.
+
 **Subagent**:
 A short run that an agent starts with its `spawn` tool for one task. It reports back to the agent that started it, and then it is gone.
 _Avoid_: agent (for this), worker, child
@@ -21,7 +24,7 @@ One agent's own files: its log, tree, epochs, subagent logs and images. It is th
 _Avoid_: data directory, home
 
 **Home**:
-The directory that the Engine of one agent runs in, and where Claude Code finds the harness. It is the agent's `home` key, or `agents/<name>/home/` when the key is not set.
+The directory that the Engine of one agent runs in, and where the Engine loads the harness. It is the agent's `home` key, or `agents/<name>/home/` when the key is not set.
 _Avoid_: working directory, workspace, store
 
 **Access**:
@@ -37,15 +40,15 @@ One engine session. It starts from the current view. A new epoch replaces it aft
 _Avoid_: session, conversation
 
 **Harness**:
-The Claude Code settings, skills, plugins and MCP servers that the Engine loads from the agent's home and the user's settings.
+The settings, skills, plugins and MCP servers that the Engine loads from the agent's home and the user's settings.
 _Avoid_: config, environment
 
 **Skill**:
-A `/name` command from the harness. When the message starts with it, Claude Code runs it and the rest of the message is its arguments. Elsewhere in the message, the agent runs it with the Skill tool. Membr commands work only at the start of the message. A skill with the name of a membr command is hidden behind that command. Built-in Claude Code commands are not skills, because they act on the session, which is an epoch.
+A `/name` command from the harness. It can start a message or appear in its text. The chat Engine loads the skill. Membr commands work only at the start of the message. A skill with the name of a membr command is hidden behind that command. Built-in Claude Code commands are not skills, because they act on the session, which is an epoch.
 _Avoid_: slash command, plugin
 
 **Compression**:
-One Haiku call that writes one line of the tree: it compresses one message into a line, or merges two adjacent lines into one. A line is 512 bytes or less. A message, or a pair of lines, that fits in 512 bytes stays as it is, with no call. Compression runs in the background as messages come in. The Settings popover shows the tokens that all compressions sent to Haiku, and the share read from the cache.
+One call to the compression Engine that writes one line of the tree: it compresses one message into a line, or merges two adjacent lines into one. A line is 512 bytes or less. A message, or a pair of lines, that fits in 512 bytes stays as it is, with no call. Compression runs in the background as messages come in. The Settings popover shows the tokens that all compressions sent to that Engine, and the share read from the cache.
 _Avoid_: summarization, compaction (the code keeps UniiChat's names `compact` and compactor)
 
 **Summary batch**:

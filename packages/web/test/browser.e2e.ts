@@ -285,7 +285,7 @@ try {
   await sharedApproval(browser);
   console.log("PASS An approval answer closes the card in both tabs.");
   await compressionUse(browser);
-  console.log("PASS The status shows the epoch size of the size that starts a new epoch, and the settings show the tokens sent to Haiku for compression with their cache share.");
+  console.log("PASS The status shows the epoch size of the size that starts a new epoch, and the settings show the tokens sent for compression with their cache share.");
   await responsiveLayout(browser);
   console.log("PASS Light and dark layouts fit desktop and 390 px widths.");
   await markdownReply(browser);

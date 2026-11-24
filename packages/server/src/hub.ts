@@ -3,7 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { VERSION, parseClientMessage, type AgentInfo, type ClientMessage } from "@membr/protocol";
 import { identity } from "./log.ts";
 import type { Engine, EpochOptions } from "./engine.ts";
-import { DEFAULT_AGENT, readConfig, storeDir, type AgentConfig, type Config, type Listen } from "./config.ts";
+import { DEFAULT_AGENT, readConfig, storeDir, type AgentConfig, type EngineName, type Config, type Listen } from "./config.ts";
 import { tailscaleServe } from "./tailscale.ts";
 import { web } from "./web.ts";
 import { access, admit, type Admitted } from "./access.ts";
@@ -46,7 +46,7 @@ function listPage(agents: AgentInfo[]): string {
 // config is called at start and again on each reload. port, hostname and tailscale are where the hub starts; a reload whose
 // listen differs from the one the previous load gave moves it, and onListen hears where it went.
 export function serveHub(options: {
-  dir: string; port: number; hostname?: string; tailscale?: boolean; engine?: Engine; epoch?: Partial<EpochOptions>;
+  dir: string; port: number; hostname?: string; tailscale?: boolean; engine?: Engine; engines?: Record<EngineName, Engine>; epoch?: Partial<EpochOptions>;
   config?: () => Config; clock?: Clock; onListen?: (url: string, tailnet: string | null) => void;
 }) {
   fs.mkdirSync(options.dir, { recursive: true });
@@ -172,7 +172,7 @@ export function serveHub(options: {
 
   const load = options.config ?? (() => readConfig(options.dir));
   const open = (config: AgentConfig) => new Room({
-    config, store: storeDir(options.dir, config.name), engine: options.engine, epoch: options.epoch, clock: options.clock,
+    config, store: storeDir(options.dir, config.name), engine: options.engine, engines: options.engines, epoch: options.epoch, clock: options.clock,
     reloadAll, changed: agentsChanged,
   });
   // Rooms follow the agents map: a new entry opens a room, a removed one closes it, and the rest get their new config.

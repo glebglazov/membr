@@ -36,7 +36,7 @@ export class Subagents implements SubagentTools {
   private closed = false;
   private readonly restarted: Subagent[] = [];
 
-  constructor(dir: string, private readonly engine: Engine, private readonly options: () => EpochOptions, private readonly opening: () => string, private readonly ask: Ask, private readonly emit: (event: Event) => void, private readonly change: () => void, private readonly report: (text: string, stopped: boolean, schedule?: string) => void) {
+  constructor(dir: string, private readonly engine: Pick<Engine, "open">, private readonly options: () => EpochOptions, private readonly opening: () => string, private readonly ask: Ask, private readonly emit: (event: Event) => void, private readonly change: () => void, private readonly report: (text: string, stopped: boolean, schedule?: string) => void) {
     this.dir = path.join(dir, "docs", "subagent");
     // Logs written before the rename live in docs/agent: move that folder over once.
     const legacy = path.join(dir, "docs", "agent");
@@ -144,7 +144,7 @@ export class Subagents implements SubagentTools {
   private start(subagent: Subagent, task: Task, effort: Effort | undefined, unattended: boolean): void {
     const halt = new AbortController();
     const { subagents: _, schedules: __, notebook: ___, ...options } = this.options();
-    const session = this.engine.open(this.opening() + `\n\nYou are subagent ${subagent.name}.`, { ...options, append: options.append + "\n\n" + SUB_HEAD, pick: { ...options.pick, effort: effort ?? options.pick.effort }, ask: (tool, input, signal) => {
+    const session = this.engine.open(this.opening() + `\n\nYou are subagent ${subagent.name}.`, { ...options, defaultPick: !effort && options.defaultPick, append: options.append + "\n\n" + SUB_HEAD, pick: { ...options.pick, effort: effort ?? options.pick.effort }, ask: (tool, input, signal) => {
       if (subagent.state.phase !== "running") return Promise.resolve(false);
       return this.ask(tool, input, signal ? AbortSignal.any([signal, halt.signal]) : halt.signal, unattended);
     } });
