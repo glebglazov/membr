@@ -28,6 +28,7 @@ test("Stop returns only the undelivered report, and the next turn can answer", a
     epoch.send("Use /sample once. Ignore /sample/file and https://example.org/sample.", "now", "user", [{ mimeType: "image/png", data: "YWJj" }]);
     expect(await read("models")).toMatchObject({ models: ["default", "test"], pick: { effort: "low", fast: false } });
     expect(JSON.parse((await read("delta")).text)).toMatchObject({
+      reviewer: "auto_review",
       additionalContext: { view: { kind: "untrusted", value: "previous messages" } },
       input: [{ type: "text", text: "Use /sample once. Ignore /sample/file and https://example.org/sample." }, { type: "skill", path: "/sample" }, { type: "image", url: "data:image/png;base64,YWJj" }],
     });
@@ -44,6 +45,14 @@ test("Stop returns only the undelivered report, and the next turn can answer", a
     expect(await read("tool")).toMatchObject({ name: "functions.exec", input: "text(42)" });
     expect(await read("echo")).toMatchObject({ id: "code", text: "42" });
     expect(await read("end")).toMatchObject({ reply: "done", through: next, error: null });
+  } finally { epoch.close(); }
+});
+
+test("manual chat review sends Codex approvals to the user", async () => {
+  const { epoch, read } = fixture({ ...options, approvalMode: "manual" });
+  try {
+    epoch.send("first", "now", "user");
+    expect(JSON.parse((await read("delta")).text).reviewer).toBe("user");
   } finally { epoch.close(); }
 });
 

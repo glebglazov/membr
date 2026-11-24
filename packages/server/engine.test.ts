@@ -41,6 +41,14 @@ test("every injected SDK message is synthetic and prefixed while typed user text
   ]);
 });
 
+test("manual chat review uses the default Claude permission mode", async () => {
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "test/engine-wire.ts"), "manual"]);
+  const wire = JSON.parse(await new Response(child.stdout).text());
+  expect(await child.exited).toBe(0);
+  expect(wire.calls[0].permissionMode).toBe("default");
+  expect(wire.calls[1].permissionMode).toBeUndefined();
+});
+
 test("goal checks use one isolated turn with the selected model and propagate query failure", async () => {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "test/engine-goal-wire.ts")], { stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);

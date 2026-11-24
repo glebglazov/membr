@@ -3,7 +3,7 @@
 // Licensed under Apache-2.0. See licenses/UniiChat.txt.
 import fs from "node:fs";
 import path from "node:path";
-import { MODELS, parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
+import { MODELS, parseApprovalMode, type ApprovalMode, parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
 import { syncDirectory } from "./durable.ts";
 import { Journal } from "./journal.ts";
 
@@ -12,6 +12,7 @@ import type { EngineName } from "./config.ts";
 type Turn = { id: number; phase: "running" | "done" };
 type PickSource = { engine: EngineName; inherited: boolean };
 type SavedPick = PickSource & { revision: number; value: Pick };
+type SavedApprovalMode = { revision: number; value: ApprovalMode };
 type SavedGoal = { revision: number; value: string | null };
 type SavedNotebook = { revision: number; text: string; by: NotebookAuthor; date: string };
 type SavedSchedule = { revision: number; value: Schedule };
@@ -19,7 +20,7 @@ export type FireRecord = { schedule: string; at: string; result: Fired["result"]
 export type AllowRule = { tool: string; input: Record<string, unknown> };
 type ImportRun = { paused: boolean; estimate: ImportEstimate };
 type ImportControl = { id: string; value: ImportRun };
-type LogRecord = ({ act: string; ans: Answer } | { event: string }) & Partial<Entry> & { turn?: Turn; pick?: SavedPick; goal?: SavedGoal; notebook?: SavedNotebook; allow?: AllowRule; importRun?: ImportControl; schedule?: SavedSchedule; fire?: FireRecord };
+type LogRecord = ({ act: string; ans: Answer } | { event: string }) & Partial<Entry> & { turn?: Turn; pick?: SavedPick; approvalMode?: SavedApprovalMode; goal?: SavedGoal; notebook?: SavedNotebook; allow?: AllowRule; importRun?: ImportControl; schedule?: SavedSchedule; fire?: FireRecord };
 
 export function identity(dir: string, name: string): string {
   const file = path.join(dir, name);
@@ -54,6 +55,7 @@ export class Log {
   private readonly events = new Set<string>();
   private readonly allowed: AllowRule[] = [];
   private savedPick: SavedPick | null = null;
+  private savedApprovalMode: SavedApprovalMode = { revision: 0, value: "auto" };
   private savedGoal: SavedGoal = { revision: 0, value: null };
   private savedNotebook: SavedNotebook | null = null;
   private lastUser = 0;
@@ -70,6 +72,12 @@ export class Log {
         const ans = parseEvent(raw.ans);
         if (ans.type !== "answer" || ans.id !== raw.act || this.answers.has(raw.act)) throw new Error(`Invalid act record in ${file}`);
         this.answers.set(raw.act, ans);
+        if ("approvalMode" in raw) {
+          const mode = raw.approvalMode;
+          if (!ans.ok || !mode || typeof mode !== "object" || !("revision" in mode) || typeof mode.revision !== "number" || !Number.isSafeInteger(mode.revision) || mode.revision < 1 || !("value" in mode)) throw new Error(`Invalid approval mode in ${file}`);
+          const value = parseApprovalMode(mode.value);
+          if (mode.revision > this.savedApprovalMode.revision) this.savedApprovalMode = { revision: mode.revision, value };
+        }
         if ("allow" in raw) {
           const allow = raw.allow;
           if (!ans.ok || allow === null || typeof allow !== "object" || !("tool" in allow) || !("input" in allow)) throw new Error(`Invalid allow rule in ${file}`);
@@ -198,6 +206,7 @@ export class Log {
   get allows(): readonly AllowRule[] { return this.allowed; }
   get selection(): SavedPick | null { return this.savedPick; }
   get pick(): Pick | null { return this.savedPick?.value ?? null; }
+  get approvalMode(): ApprovalMode { return this.savedApprovalMode.value; }
   get goal(): SavedGoal { return this.savedGoal; }
   get notebook(): Notebook { return this.savedNotebook ?? { revision: 0, text: "", by: null, date: null }; }
   get notebookUser(): number { return this.lastUser; }
@@ -224,7 +233,9 @@ export class Log {
     this.journal.check();
     const previous = this.answers.get(act.id);
     if (previous) return { answer: previous, entry: null, fresh: false };
-    const entry = refusal ? null : act.act === "say"
+    const approvalMode = !refusal && act.act === "approvals" && act.mode !== this.approvalMode ? { revision: this.savedApprovalMode.revision + 1, value: act.mode } : undefined;
+    const entry = refusal ? null : approvalMode ? this.entry("note", `Chat approval mode set to ${approvalMode.value}. It applies to new epochs.`)
+      : act.act === "say"
       ? this.entry("user", act.text, act.images)
       : act.act === "stop" && act.subagent === null ? this.entry("note", "The user stopped the turn.")
       : act.act === "goal" && act.text === null && this.savedGoal.value !== null ? this.entry("note", "Goal halted by the user.") : null;
@@ -232,10 +243,10 @@ export class Log {
     const goal = !refusal && act.act === "goal" ? { revision: this.savedGoal.revision + 1, value: act.text } : undefined;
     const approved = !refusal && act.act === "answer" && source !== undefined && "tool" in source;
     const allow = approved && act.act === "answer" && act.choice === "always" ? source : undefined;
-    const answer: Answer = entry || pick || goal || approved || !refusal && (act.act === "stop" || act.act === "reload")
+    const answer: Answer = entry || pick || goal || approved || !refusal && (act.act === "stop" || act.act === "reload" || act.act === "approvals")
       ? { type: "answer", id: act.id, ok: true, entry: entry?.i ?? null }
       : { type: "answer", id: act.id, ok: false, reason: refusal ?? `Act ${act.act} is not available yet` };
-    this.write({ ...entry, act: act.id, ans: answer, ...(pick ? { pick } : {}), ...(goal ? { goal } : {}), ...(allow ? { allow } : {}), ...(entry && act.act === "say" ? { turn: { id: turn, phase: "running" } } : {}) });
+    this.write({ ...entry, act: act.id, ans: answer, ...(pick ? { pick } : {}), ...(approvalMode ? { approvalMode } : {}), ...(goal ? { goal } : {}), ...(allow ? { allow } : {}), ...(entry && act.act === "say" ? { turn: { id: turn, phase: "running" } } : {}) });
     return { answer, entry, fresh: true };
   }
 
@@ -330,6 +341,7 @@ export class Log {
     else this.events.add(record.event);
     if (record.turn) (record.turn.phase === "running" ? this.started : this.finished).add(record.turn.id);
     if (record.allow) this.allowed.push(record.allow);
+    if (record.approvalMode) this.savedApprovalMode = record.approvalMode;
     if (record.pick) this.savedPick = record.pick;
     if (record.goal) this.savedGoal = record.goal;
     if (record.importRun) this.importRuns.set(record.importRun.id, record.importRun.value);

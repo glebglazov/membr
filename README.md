@@ -212,6 +212,13 @@ The server reads `config.json` in the base directory. All keys are optional:
   and `help` are membr commands, so they cannot be names. The agent `default`
   exists also when it has no entry.
 
+In the web or terminal chat, type `/approvals` to see the agent's chat approval mode.
+Both Engines default to `auto`. The Engine reviews tool requests and can allow or deny them.
+Use `/approvals manual` to route approval requests to membr, or `/approvals auto`
+to restore automatic review. membr saves the choice for this agent. New epochs and
+new subagents use it. A running turn keeps its mode until it finishes.
+Compression always runs unattended with tools disabled.
+
 The keys of an agent:
 
 - `chat` selects the Engine and model for chat turns. Subagents, goal checks and schedule time parsing use the current chat model. The default is `{ "engine": "claude", "model": "sonnet" }`. Use `/model default` to return to the configured chat model.
@@ -357,8 +364,8 @@ that `MEMBR_DIR` names.
 Install and sign in to each CLI you select on the host. The server finds
 `claude` and `codex` on its `PATH`. To use a specific executable, set
 `MEMBR_CLAUDE_CLI` or `MEMBR_CODEX_CLI`. The Codex adapter uses the
-app-server protocol from Codex CLI 0.170.0. Codex command, file and permission requests use membr
-approval cards. The clients do not support interactive MCP forms, URL prompts
+app-server protocol from Codex CLI 0.170.0. When Codex sends a command, file or permission request to the user,
+membr shows an approval card. The clients do not support interactive MCP forms, URL prompts
 or Codex questionnaires.
 
 ## Run the tests

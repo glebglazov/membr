@@ -132,7 +132,7 @@ export function openCodex(view: string, options: EpochOptions): Epoch {
     const selection = options.pick;
     const thread = await rpc.call("thread/start", {
       cwd: options.cwd, developerInstructions: options.append, dynamicTools: tools.definitions,
-      approvalsReviewer: "user", experimentalRawEvents: true,
+      approvalsReviewer: options.approvalMode === "manual" ? "user" : "auto_review", experimentalRawEvents: true,
       config: {
         model_auto_compact_token_limit: Number.MAX_SAFE_INTEGER,
         "agents.enabled": false, "agents.max_depth": 0, "features.multi_agent": false,

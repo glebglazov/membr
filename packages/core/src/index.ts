@@ -361,6 +361,7 @@ export const COMMANDS: Command[] = [
   { name: "/model", hint: "[name]", description: "Show models, or select one." },
   { name: "/effort", hint: "[level]", description: "Show effort levels, or select one." },
   { name: "/speed", hint: "[normal|fast]", description: "Show speeds, or select one." },
+  { name: "/approvals", hint: "[auto|manual]", description: "Show or set how the chat Engine reviews approvals." },
   { name: "/fold", hint: "", description: "Fold or unfold the chat." },
   { name: "/tree", hint: "", description: "Open the memory tree." },
   { name: "/schedule", hint: "<when and task>", description: "Add a schedule." },
@@ -497,6 +498,11 @@ function command(model: Model, input: Extract<Input, { type: "send" }>): ReturnT
       ]) : fail("Use /goal <message>.");
     case "/halt": return argument ? fail("Use /halt without an argument.") : post(model, [{ type: "act", act: "goal", id: input.id, text: null }]);
     case "/stop": return /\s/.test(argument) ? fail("Use /stop [name].") : act(model, { type: "stop", id: input.id, subagent: argument || null });
+    case "/approvals":
+      if (!model.state.approvalMode) return fail("The server has not reported an approval mode for this agent.");
+      if (!argument) return info(`Chat approval mode: ${model.state.approvalMode}.`);
+      if (argument !== "auto" && argument !== "manual") return fail("Use /approvals auto or /approvals manual.");
+      return post({ ...model, info: null }, [{ type: "act", act: "approvals", id: input.id, mode: argument }]);
     case "/model": {
       const models = model.state.models ?? MODELS;
       if (!argument) {

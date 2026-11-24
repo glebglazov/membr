@@ -176,3 +176,32 @@ test("a reload that cannot open a new agent answers the reason from any agent an
   expect((await listed(server)).map((agent) => agent.name)).toEqual(["default", "research"]);
   expect((await fetch(new URL("/membr/broken/", server.url))).status).toBe(404);
 });
+
+test("chat approval mode belongs to one agent and takes effect after its running turn", async () => {
+  const server = start([{ name: "default" }, { name: "research" }]);
+  const research = await join(server, "research");
+  const main = await join(server, null);
+  expect((await research.wait("state")).state.approvalMode).toBe("auto");
+  await say(research, "hold");
+  const running = server.fake.epochs.find(epoch => epoch.messages.some(message => message.text === "hold"))!;
+  const change = { type: "act", act: "approvals", id: "mode", mode: "manual" } as const;
+  research.act(change);
+  await research.wait("state", 0, event => event.state.approvalMode === "manual");
+  expect(running.closed).toBe(false);
+  expect(running.options.approvalMode).toBe("auto");
+  expect((await main.wait("state")).state.approvalMode).toBe("auto");
+  running.emit(END);
+  await research.wait("state", 0, event => !event.state.busy && event.state.approvalMode === "manual");
+  await say(research, "next turn");
+  expect(server.fake.epochs.find(epoch => epoch.messages.some(message => message.text === "next turn"))?.options.approvalMode).toBe("manual");
+  const count = server.fake.epochs.length;
+  const mark = research.events.length;
+  research.act({ ...change, mode: "auto" });
+  expect((await research.wait("answer", mark, event => event.id === change.id)).ok).toBe(true);
+  research.act({ ...change, id: "same" });
+  await research.wait("answer", mark, event => event.id === "same");
+  await say(research, "same epoch");
+  expect(server.fake.epochs).toHaveLength(count);
+  expect(new Log(storeDir(server.dir, "research")).approvalMode).toBe("manual");
+  expect(new Log(storeDir(server.dir, "default")).approvalMode).toBe("auto");
+});

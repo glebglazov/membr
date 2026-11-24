@@ -56,7 +56,7 @@ export class Chat {
     }, () => this.config.approvalTimeout, (text) => this.record(this.log.append("note", text)), clock);
     this.prompt = options.append ?? PROMPT;
     this.suppliedPick = options.pick;
-    this.options = { pick: this.defaultPick(), ...options, ...this.harness(this.config), memory, ask: (tool, input, signal) => {
+    this.options = { pick: this.defaultPick(), ...options, ...this.harness(this.config), approvalMode: log.approvalMode, memory, ask: (tool, input, signal) => {
       if (!canAsk(this.turn)) return Promise.resolve(false);
       return this.approvals.ask(tool, input, signal, unattended(this.turn));
     } };
@@ -102,7 +102,7 @@ export class Chat {
   get asks() { return this.approvals.requests; }
 
   get state(): State {
-    return { ...this.modelOptions, defaultModel: this.session.chat.model, busy: busy(this.turn), wait: wait(this.turn), goal: this.view.goal, pick: this.options.pick, subagents: this.subagents.active, subagentNames: this.subagents.names, usage: this.usage, compression: this.tree.usage, context: this.context, status: status(this.turn, this.ending, this.approvals.requests.length > 0) };
+    return { ...this.modelOptions, approvalMode: this.log.approvalMode, defaultModel: this.session.chat.model, busy: busy(this.turn), wait: wait(this.turn), goal: this.view.goal, pick: this.options.pick, subagents: this.subagents.active, subagentNames: this.subagents.names, usage: this.usage, compression: this.tree.usage, context: this.context, status: status(this.turn, this.ending, this.approvals.requests.length > 0) };
   }
 
   // Answers an act id the hub could not parse or accept, so a retry with that id gets the same refusal.
@@ -159,6 +159,10 @@ export class Chat {
       }).catch((error) => {
         if (session === this.session && !this.closed && this.turn.phase !== "failed") this.fail(error);
       });
+    } else if (act.act === "approvals" && this.options.approvalMode !== act.mode) {
+      this.options = { ...this.options, approvalMode: act.mode };
+      this.run({ kind: "reload" });
+      this.change();
     } else if (act.act === "goal") {
       this.run({ kind: "state" });
     }

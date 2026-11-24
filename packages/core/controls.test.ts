@@ -197,7 +197,7 @@ test("a skill command goes to the agent as typed, and membr commands keep their 
   expect(act(model, { type: "send", id: "s", text: "  /pdf report.pdf  " }).acts).toEqual([{ type: "act", act: "say", id: "s", text: "/pdf report.pdf" }]);
   expect(act(model, { type: "send", id: "h", text: "/help" }).acts).toEqual([]);
   expect(act(model, { type: "send", id: "u", text: "/nope" }).model.error).toBe("Unknown command /nope. Use /help.");
-  expect(complete(model, "/p").commands.map((c) => c.name)).toEqual(["/pause", "/pdf", "/pstack:poteto-mode", "/stop", "/speed", "/accept", "/help"]);
+  expect(complete(model, "/p").commands.map((c) => c.name)).toEqual(["/pause", "/pdf", "/pstack:poteto-mode", "/stop", "/speed", "/approvals", "/accept", "/help"]);
   expect(complete(model, "/poteto").commands.map((c) => c.name)).toEqual(["/pstack:poteto-mode"]);
   expect(complete(model, "/pdf x").commands).toEqual([]);
   expect(complete(model, "/").commands.filter((c) => c.name === "/help")).toHaveLength(1);
@@ -209,4 +209,15 @@ test("model default restores the configured model and effort changes keep the mo
   expect(command("/model default")).toMatchObject({ act: "pick", modelAction: "reset", pick: { model: "haiku" } });
   expect(command("/effort low")).toMatchObject({ act: "pick", modelAction: "keep", pick: { effort: "low" } });
   expect(command("/model haiku")).not.toHaveProperty("modelAction");
+});
+
+test("the approval command shows the agent's mode and sends only supported choices", () => {
+  const model = hear(ready(), parseEvent({ type: "state", state: { ...state, approvalMode: "manual" } }));
+  const command = (text: string) => act(model, { type: "send", text, id: "mode" });
+  expect(command("/approvals").model.info).toContain("manual");
+  const [change] = command("/approvals auto").acts;
+  expect(parseClientMessage(change)).toEqual({ type: "act", act: "approvals", id: "mode", mode: "auto" });
+  expect(() => parseClientMessage({ ...change, mode: "always" })).toThrow();
+  expect(command("/approvals always").acts).toEqual([]);
+  expect(send("/approvals").model.error).toContain("has not reported");
 });

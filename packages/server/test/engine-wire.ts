@@ -28,6 +28,7 @@ mock.module("@anthropic-ai/claude-agent-sdk", () => ({
 
 const { claude } = await import("../src/engine.ts");
 const epoch = claude.open("chat view", {
+  ...(process.argv.includes("manual") && { approvalMode: "manual" }),
   cwd: process.cwd(), append: "", pick: { model: "sonnet", effort: "low", fast: false },
   ask: async (_tool, _input, signal) => { signalPassed = signal === controller.signal; return true; },
 });

@@ -13,7 +13,7 @@ import type { ScheduleTools } from "./schedules.ts";
 import type { NotebookTools } from "./notebook.ts";
 import type { MemoryTools } from "./memory.ts";
 import type { Image } from "./images.ts";
-import { EFFORTS, NOTEBOOK_CAP, WATCH_QUIET, parseScheduleSpec, parseTime, type Skill, type Time, type PickOptions } from "@membr/protocol";
+import { EFFORTS, NOTEBOOK_CAP, WATCH_QUIET, parseScheduleSpec, parseTime, type ApprovalMode, type Skill, type Time, type PickOptions } from "@membr/protocol";
 
 declare const MEMBR_STANDALONE: boolean | undefined;
 
@@ -30,6 +30,7 @@ export type Ask = (tool: string, input: Record<string, unknown>, signal?: AbortS
 
 export type EpochOptions = {
   pick: Pick;
+  approvalMode?: ApprovalMode;
   // Discovery may adjust the initial default to a supported effort.
   defaultPick?: boolean;
   // added to Claude Code's own system prompt
@@ -296,7 +297,7 @@ function open(view: string, options: EpochOptions): Epoch {
       systemPrompt: { type: "preset", preset: "claude_code", append: options.append },
       settingSources: ["user", "project", "local"],
       settings: { autoCompactEnabled: false, fastMode: options.pick.fast },
-      permissionMode: "auto",
+      permissionMode: options.approvalMode === "manual" ? "default" : "auto",
       disallowedTools: DISALLOWED_TOOLS,
       mcpServers,
       includePartialMessages: true,

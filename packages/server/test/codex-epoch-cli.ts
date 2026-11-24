@@ -2,6 +2,7 @@
 import { createInterface } from "node:readline";
 
 const threadId = "test-thread";
+let reviewer: string | undefined;
 let turn = 0;
 let steer = 0;
 const send = (message: unknown) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -12,7 +13,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const reply = (result: unknown) => send({ id, result });
   switch (method) {
     case "initialize": reply({}); break;
-    case "thread/start": reply({ thread: { id: threadId }, model: process.env.MEMBR_FIXTURE_MODEL ?? "test" }); break;
+    case "thread/start": reviewer = params.approvalsReviewer; reply({ thread: { id: threadId }, model: process.env.MEMBR_FIXTURE_MODEL ?? "test" }); break;
     case "model/list":
       reply({ data: [{ model: "test", isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "low" }], defaultReasoningEffort: "low" }] });
       break;
@@ -20,7 +21,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case "turn/start":
       turn++;
       reply({ turn: { id: String(turn) } });
-      note("item/agentMessage/delta", { delta: JSON.stringify(params) });
+      note("item/agentMessage/delta", { delta: JSON.stringify({ ...params, reviewer }) });
       if (turn > 1) {
         note("rawResponseItem/completed", { item: { type: "message" } });
         note("rawResponseItem/completed", { item: { type: "custom_tool_call", name: "exec", call_id: "code", input: "text(42)" } });
