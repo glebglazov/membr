@@ -120,7 +120,13 @@ function requestRoots(model: Model): Model {
 export function hear(model: Model, event: Event | ConnectionEvent): Model {
   switch (event.type) {
     case "imports": return { ...model, imports: event.imports };
-    case "skills": return { ...model, skills: event.skills };
+    case "skills": {
+      const byName = new Map<string, Skill>();
+      for (const skill of event.skills) {
+        if (!byName.has(skill.name)) byName.set(skill.name, skill);
+      }
+      return { ...model, skills: [...byName.values()] };
+    }
     case "agents": return { ...model, agents: event.agents };
     case "schedules": return { ...model, schedules: event.schedules };
     case "notebook": return event.notebook.revision < (model.notebook?.revision ?? 0) ? model : { ...model, notebook: event.notebook };

@@ -36,7 +36,10 @@ const engine = new FakeEngine((epoch, message) => {
   } else epoch.emit({ kind: "delta", text: "Thinking about it" });
 });
 engine.compactUsage = { input: 10, cacheRead: 90, cacheWrite: 0, output: 5 };
-engine.skills = [{ name: "review", description: "Review a change", argumentHint: "<path>" }];
+engine.skills = [
+  { name: "review", description: "Review a change", argumentHint: "<path>" },
+  { name: "review", description: "Another copy of the review skill", argumentHint: "<path>" },
+];
 const server = await startHub(engine);
 
 const command = process.env.MEMBR_BIN ? [path.resolve(process.env.MEMBR_BIN)] : ["bun", path.join(root, "packages/server/src/main.ts")];
@@ -49,7 +52,9 @@ try {
   keys("/");
   show("typing /", await waitFor("the command menu", (t) => t.includes("/goal <message>") && t.includes("Set a goal")));
   keys("rev");
-  show("typing /rev", await waitFor("the skill alone", (t) => t.includes("/review <path>") && t.includes("Review a change") && !t.includes("/goal")));
+  const menu = await waitFor("the skill alone", (t) => t.includes("/review <path>") && t.includes("Review a change") && !t.includes("/goal"));
+  show("typing /rev", menu);
+  if (menu.includes("Another copy")) throw new Error("The menu listed the same skill twice");
   keys("Tab");
   await waitFor("the completed name", (t) => t.includes("> /review") && !t.includes("Review a change"));
   keys("src/app.ts", "Enter");
