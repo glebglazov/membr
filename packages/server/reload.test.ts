@@ -460,6 +460,26 @@ test("resetting the chat model restores config across reload and restart", async
   expect(current.state.pick).toMatchObject({ model: "haiku", effort: "low" });
 });
 
+test("after a switch from Codex back to Claude, a new effort in config.json applies", async () => {
+  const dir = directory();
+  writeDefault(dir, { chat: { engine: "codex", model: "gpt-6.2-astra", effort: "medium" } });
+  const engines = { claude: new FakeEngine(), codex: new FakeEngine() };
+  const hub = serveHub({ dir, port: 0, engines });
+  hubs.push(hub);
+  const client = await TestClient.connect(hub.server.url.href.replace("http:", "ws:") + "ws", { token: hub.token });
+  clients.push(client);
+  await client.wait("ready");
+  client.act({ type: "act", act: "pick", id: "codex", pick: { model: "gpt-6.2-astra", effort: "high", fast: false } });
+  expect(await client.wait("answer", 0, e => e.id === "codex")).toMatchObject({ ok: true });
+  writeDefault(dir, {});
+  await reload(client);
+  await client.wait("state", 0, (e) => e.state.pick?.model === "sonnet");
+  writeDefault(dir, { chat: { engine: "claude", model: "opus", effort: "medium" } });
+  await reload(client);
+  await client.wait("state", 0, (e) => e.state.pick?.model === "opus");
+  expect(engines.claude.epochs.at(-1)!.options.pick).toEqual({ model: "opus", effort: "medium", fast: false });
+});
+
 test("a chat Engine switch clears a saved model when the agent switches back", async () => {
   const dir = directory();
   const { client, hub } = await serve(dir);

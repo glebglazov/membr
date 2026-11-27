@@ -12,6 +12,8 @@ import type { EngineName } from "./config.ts";
 type Turn = { id: number; phase: "running" | "done" };
 type PickSource = { engine: EngineName; inherited: boolean };
 type SavedPick = PickSource & { revision: number; value: Pick };
+// A pick with no value clears the choice, so the agent follows config.json again.
+type PickRecord = SavedPick | { revision: number };
 type SavedApprovalMode = { revision: number; value: ApprovalMode };
 type SavedGoal = { revision: number; value: string | null };
 type SavedNotebook = { revision: number; text: string; by: NotebookAuthor; date: string };
@@ -20,7 +22,7 @@ export type FireRecord = { schedule: string; at: string; result: Fired["result"]
 export type AllowRule = { tool: string; input: Record<string, unknown> };
 type ImportRun = { paused: boolean; estimate: ImportEstimate };
 type ImportControl = { id: string; value: ImportRun };
-type LogRecord = ({ act: string; ans: Answer } | { event: string }) & Partial<Entry> & { turn?: Turn; pick?: SavedPick; approvalMode?: SavedApprovalMode; goal?: SavedGoal; notebook?: SavedNotebook; allow?: AllowRule; importRun?: ImportControl; schedule?: SavedSchedule; fire?: FireRecord };
+type LogRecord = ({ act: string; ans: Answer } | { event: string }) & Partial<Entry> & { turn?: Turn; pick?: PickRecord; approvalMode?: SavedApprovalMode; goal?: SavedGoal; notebook?: SavedNotebook; allow?: AllowRule; importRun?: ImportControl; schedule?: SavedSchedule; fire?: FireRecord };
 
 export function identity(dir: string, name: string): string {
   const file = path.join(dir, name);
@@ -55,6 +57,7 @@ export class Log {
   private readonly events = new Set<string>();
   private readonly allowed: AllowRule[] = [];
   private savedPick: SavedPick | null = null;
+  private pickRevision = 0;
   private savedApprovalMode: SavedApprovalMode = { revision: 0, value: "auto" };
   private savedGoal: SavedGoal = { revision: 0, value: null };
   private savedNotebook: SavedNotebook | null = null;
@@ -89,13 +92,20 @@ export class Log {
       } else throw new Error(`Invalid log record in ${file}`);
       if ("pick" in raw) {
         const pick = raw.pick;
-        if ("act" in raw && (typeof raw.act !== "string" || !this.answers.get(raw.act)?.ok) || !pick || typeof pick !== "object" || !("revision" in pick) || typeof pick.revision !== "number" || !Number.isSafeInteger(pick.revision) || pick.revision < 1 || !("value" in pick)) throw new Error(`Invalid pick in ${file}`);
-        const value = parsePick(pick.value);
-        // Old picks predate engine names. Claude offered only its three aliases then.
-        const engine = "engine" in pick ? pick.engine : MODELS.includes(value.model) ? "claude" : "codex";
-        const inherited = "inherited" in pick ? pick.inherited : false;
-        if ((engine !== "claude" && engine !== "codex") || typeof inherited !== "boolean") throw new Error(`Invalid pick in ${file}`);
-        if (pick.revision > (this.savedPick?.revision ?? 0)) this.savedPick = { revision: pick.revision, value, engine, inherited };
+        if ("act" in raw && (typeof raw.act !== "string" || !this.answers.get(raw.act)?.ok) || !pick || typeof pick !== "object" || !("revision" in pick) || typeof pick.revision !== "number" || !Number.isSafeInteger(pick.revision) || pick.revision < 1) throw new Error(`Invalid pick in ${file}`);
+        // A pick with no act is membr's own, from an Engine switch, and clears the choice. Older ones also hold the
+        // default of that time, which made it outlast a later effort in config.json; that value is not read.
+        if (!("act" in raw)) {
+          if (pick.revision > this.pickRevision) [this.pickRevision, this.savedPick] = [pick.revision, null];
+        } else {
+          if (!("value" in pick)) throw new Error(`Invalid pick in ${file}`);
+          const value = parsePick(pick.value);
+          // Old picks predate engine names. Claude offered only its three aliases then.
+          const engine = "engine" in pick ? pick.engine : MODELS.includes(value.model) ? "claude" : "codex";
+          const inherited = "inherited" in pick ? pick.inherited : false;
+          if ((engine !== "claude" && engine !== "codex") || typeof inherited !== "boolean") throw new Error(`Invalid pick in ${file}`);
+          if (pick.revision > this.pickRevision) [this.pickRevision, this.savedPick] = [pick.revision, { revision: pick.revision, value, engine, inherited }];
+        }
       }
       if ("goal" in raw) {
         const goal = raw.goal;
@@ -225,8 +235,8 @@ export class Log {
     return this.answers.get(id);
   }
 
-  resetPick(engine: EngineName, value: Pick): void {
-    this.write({ event: crypto.randomUUID(), pick: { revision: (this.savedPick?.revision ?? 0) + 1, engine, inherited: true, value } });
+  clearPick(): void {
+    this.write({ event: crypto.randomUUID(), pick: { revision: this.pickRevision + 1 } });
   }
 
   apply(act: Act, turn: number, refusal?: string, source?: AllowRule | PickSource): { answer: Answer; entry: Entry | null; fresh: boolean } {
@@ -239,7 +249,7 @@ export class Log {
       ? this.entry("user", act.text, act.images)
       : act.act === "stop" && act.subagent === null ? this.entry("note", "The user stopped the turn.")
       : act.act === "goal" && act.text === null && this.savedGoal.value !== null ? this.entry("note", "Goal halted by the user.") : null;
-    const pick = !refusal && act.act === "pick" && source && "engine" in source ? { revision: (this.savedPick?.revision ?? 0) + 1, value: act.pick, ...source } : undefined;
+    const pick = !refusal && act.act === "pick" && source && "engine" in source ? { revision: this.pickRevision + 1, value: act.pick, ...source } : undefined;
     const goal = !refusal && act.act === "goal" ? { revision: this.savedGoal.revision + 1, value: act.text } : undefined;
     const approved = !refusal && act.act === "answer" && source !== undefined && "tool" in source;
     const allow = approved && act.act === "answer" && act.choice === "always" ? source : undefined;
@@ -342,7 +352,7 @@ export class Log {
     if (record.turn) (record.turn.phase === "running" ? this.started : this.finished).add(record.turn.id);
     if (record.allow) this.allowed.push(record.allow);
     if (record.approvalMode) this.savedApprovalMode = record.approvalMode;
-    if (record.pick) this.savedPick = record.pick;
+    if (record.pick) [this.pickRevision, this.savedPick] = [record.pick.revision, "value" in record.pick ? record.pick : null];
     if (record.goal) this.savedGoal = record.goal;
     if (record.importRun) this.importRuns.set(record.importRun.id, record.importRun.value);
     if (record.notebook) this.rememberNotebook(record.notebook);

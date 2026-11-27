@@ -206,7 +206,7 @@ export class Chat {
     const chat = this.config.chat;
     if (!this.session || this.session.chat.engine !== chat.engine || this.session.chat.model !== chat.model || this.session.chat.effort !== chat.effort) {
       const saved = this.log.selection;
-      if (saved && saved.engine !== chat.engine) this.log.resetPick(chat.engine, this.defaultPick());
+      if (saved && saved.engine !== chat.engine) this.log.clearPick();
       const selection = this.log.selection;
       const supplied = !this.session && !selection ? this.suppliedPick : undefined;
       const inherited = selection?.inherited ?? !supplied;

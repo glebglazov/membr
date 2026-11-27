@@ -283,6 +283,18 @@ test("an explicit model survives a restart until reset, then follows config afte
   expect(state.models).toContain("claude-custom");
 });
 
+test("the default an older membr saved at an Engine switch gives way to the effort in config.json", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "membr-reset-pick-"));
+  const main = path.join(defaultStore(dir), "main");
+  fs.mkdirSync(main, { recursive: true });
+  fs.writeFileSync(path.join(main, "2025-01-01.jsonl"), JSON.stringify({
+    event: "reset", pick: { revision: 1, engine: "claude", inherited: true, value: { model: "sonnet", effort: "high", fast: false } },
+  }) + "\n");
+  fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ agents: { default: { chat: { engine: "claude", model: "opus", effort: "medium" } } } }));
+  const hub = serve(dir);
+  expect(hub.engine.epochs[0].options.pick).toEqual({ model: "opus", effort: "medium", fast: false });
+});
+
 test("switching Engines clears a legacy model pick through a restart and a switch back", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "membr-legacy-pick-"));
   const main = path.join(defaultStore(dir), "main");
