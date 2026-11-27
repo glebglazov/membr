@@ -388,6 +388,32 @@ test("an agent can select an Engine and model for chat and a separate pair for c
   }
 });
 
+test("the environment selects models over config.json, the agent's own variable first", () => {
+  const dir = directory();
+  writeConfig(dir, { agents: { default: { chat: { engine: "codex", model: "gpt-6.2-astra", effort: "medium" } }, "deep-research": {} } });
+  const config = (env: Record<string, string>) => readConfig(dir, env).agents;
+  expect(config({}).get("default")!.chat).toEqual({ engine: "codex", model: "gpt-6.2-astra", effort: "medium" });
+  const agents = config({
+    MEMBR_CHAT: "claude:opus:high",
+    MEMBR_COMPRESSION: "claude:haiku",
+    MEMBR_AGENT_DEEP_RESEARCH_CHAT: "codex:gpt-6.2-astra:xhigh",
+    MEMBR_AGENT_DEEP_RESEARCH_COMPRESSION: "",
+  });
+  expect(agents.get("default")).toMatchObject({ chat: { engine: "claude", model: "opus", effort: "high" }, compression: { engine: "claude", model: "haiku" } });
+  expect(agents.get("deep-research")).toMatchObject({ chat: { engine: "codex", model: "gpt-6.2-astra", effort: "xhigh" }, compression: { engine: "claude", model: "haiku" } });
+  expect(config({ MEMBR_CHAT: "claude:opus:fast" }).get("default")!.chat).toEqual({ engine: "claude", model: "opus:fast" });
+});
+
+test("a model variable that membr cannot read stops the config with the variable's name", () => {
+  const dir = directory();
+  expect(() => readConfig(dir, { MEMBR_CHAT: "opus" })).toThrow("MEMBR_CHAT must be engine:model or engine:model:effort");
+  expect(() => readConfig(dir, { MEMBR_COMPRESSION: "gemini:flash" })).toThrow(`MEMBR_COMPRESSION: the engine must be "claude" or "codex"`);
+  expect(() => readConfig(dir, { MEMBR_AGENT_DEFAULT_CHAT: "claude: opus" })).toThrow("MEMBR_AGENT_DEFAULT_CHAT: the model must be a nonempty model name");
+  writeConfig(dir, { agents: { "a-b": {}, a_b: {} } });
+  expect(readConfig(dir, { MEMBR_CHAT: "claude:opus" }).agents.get("a_b")!.chat.model).toBe("opus");
+  expect(() => readConfig(dir, { MEMBR_AGENT_A_B_CHAT: "claude:opus" })).toThrow("MEMBR_AGENT_A_B_CHAT would apply to the agents a-b and a_b");
+});
+
 test("chat Engine reload waits for the active turn and starts Codex with the same store", async () => {
   const dir = directory();
   const engines = { claude: new FakeEngine(), codex: new FakeEngine() };

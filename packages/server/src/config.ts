@@ -83,9 +83,22 @@ function promptText(value: unknown, key: string): string {
   return Array.isArray(value) ? value.join("\n") : value;
 }
 
-function engineName(value: unknown, key: string): EngineName {
+// subject names the value in an error, such as "config.json: agents.default.chat.engine".
+function engineName(value: unknown, subject: string): EngineName {
   if (value === "claude" || value === "codex") return value;
-  throw new Error(`config.json: ${key} must be "claude" or "codex"`);
+  throw new Error(`${subject} must be "claude" or "codex"`);
+}
+
+// The same checks for a pair from config.json and from the environment; subject names one field in an error.
+function checkedModel(values: Readonly<{ engine: unknown; model: unknown; effort: unknown }>, subject: (field: string) => string): EngineModel {
+  const engine = engineName(values.engine, subject("engine"));
+  if (typeof values.model !== "string" || !values.model.trim() || values.model !== values.model.trim()) {
+    throw new Error(`${subject("model")} must be a nonempty model name without surrounding spaces`);
+  }
+  if (values.model.length > 256) throw new Error(`${subject("model")} must be at most 256 characters`);
+  const effort = EFFORTS.find(level => level === values.effort);
+  if (values.effort !== undefined && !effort) throw new Error(`${subject("effort")} must be one of ${EFFORTS.join(", ")}`);
+  return { engine, model: values.model, ...(effort && { effort }) };
 }
 
 function engineModel(raw: unknown, key: string): EngineModel {
@@ -93,21 +106,55 @@ function engineModel(raw: unknown, key: string): EngineModel {
   for (const field of Object.keys(values)) {
     if (field !== "engine" && field !== "model" && field !== "effort") throw new Error(`config.json: ${key}.${field} is unknown (use engine, model and optional effort)`);
   }
-  const engine = engineName(values.engine, key + ".engine");
-  if (typeof values.model !== "string" || !values.model.trim() || values.model !== values.model.trim()) {
-    throw new Error(`config.json: ${key}.model must be a nonempty model name without surrounding spaces`);
+  return checkedModel({ engine: values.engine, model: values.model, effort: values.effort }, (field) => `config.json: ${key}.${field}`);
+}
+
+// A pair from the environment is engine:model or engine:model:effort. A model name can hold a colon, so only a last part
+// that is an effort level is read as the effort.
+function envModel(variable: string, value: string): EngineModel {
+  const parts = value.split(":");
+  if (parts.length < 2) throw new Error(`${variable} must be engine:model or engine:model:effort, such as codex:gpt-6.2-astra:high`);
+  const [engine, ...rest] = parts;
+  const effort = rest.length > 1 && EFFORTS.some(level => level === rest.at(-1)) ? rest.pop() : undefined;
+  return checkedModel({ engine, model: rest.join(":"), effort }, (field) => `${variable}: the ${field}`);
+}
+
+// The part of an agent's own variable that names it: MEMBR_AGENT_<NAME>_CHAT. A shell name cannot hold "-".
+function envName(agent: string): string {
+  return agent.toUpperCase().replaceAll("-", "_");
+}
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+// The environment selects models over config.json, so one config.json serves machines and launchers that need other
+// models. The agent's own variable comes first, then the one for all agents.
+function envModels(name: string, models: Pick<AgentConfig, "chat" | "compression">, env: Env): Pick<AgentConfig, "chat" | "compression"> {
+  const pick = (use: "CHAT" | "COMPRESSION", configured: EngineModel) => {
+    for (const variable of [`MEMBR_AGENT_${envName(name)}_${use}`, `MEMBR_${use}`]) {
+      const value = env[variable];
+      if (value) return envModel(variable, value);
+    }
+    return configured;
+  };
+  return { chat: pick("CHAT", models.chat), compression: pick("COMPRESSION", models.compression) };
+}
+
+// Two agents whose names differ only in "-" and "_" or in case have the same variables, so an agent's own variable for
+// them would select models for both.
+function checkEnvNames(names: readonly string[], env: Env): void {
+  const byEnvName = new Map<string, string[]>();
+  for (const name of names) byEnvName.set(envName(name), [...byEnvName.get(envName(name)) ?? [], name]);
+  for (const [upper, same] of byEnvName) {
+    const set = ["CHAT", "COMPRESSION"].map(use => `MEMBR_AGENT_${upper}_${use}`).filter(variable => env[variable]);
+    if (same.length > 1 && set.length) throw new Error(`${set.join(" and ")} would apply to the agents ${same.join(" and ")}. Rename one of them, or unset the variable.`);
   }
-  if (values.model.length > 256) throw new Error(`config.json: ${key}.model must be at most 256 characters`);
-  const effort = EFFORTS.find(level => level === values.effort);
-  if (values.effort !== undefined && !effort) throw new Error(`config.json: ${key}.effort must be one of ${EFFORTS.join(", ")}`);
-  return { engine, model: values.model, ...(effort && { effort }) };
 }
 
 function agentModels(values: Record<string, unknown>, key: string): Pick<AgentConfig, "chat" | "compression"> {
   if ("engine" in values || "compressionEngine" in values) {
     if ("chat" in values || "compression" in values) throw new Error(`config.json: ${key} mixes engine or compressionEngine with chat or compression. Use chat and compression together.`);
-    const engine = engineName(values.engine === undefined ? "claude" : values.engine, key + ".engine");
-    const helper = engineName(values.compressionEngine === undefined ? engine : values.compressionEngine, key + ".compressionEngine");
+    const engine = engineName(values.engine === undefined ? "claude" : values.engine, `config.json: ${key}.engine`);
+    const helper = engineName(values.compressionEngine === undefined ? engine : values.compressionEngine, `config.json: ${key}.compressionEngine`);
     return {
       chat: engine === "claude" ? DEFAULT_CHAT : { engine, model: "default" },
       compression: helper === "claude" ? DEFAULT_COMPRESSION : { engine: helper, model: "default" },
@@ -119,7 +166,7 @@ function agentModels(values: Record<string, unknown>, key: string): Pick<AgentCo
   };
 }
 
-function agent(dir: string, name: string, raw: unknown, common: string): AgentConfig {
+function agent(dir: string, name: string, raw: unknown, common: string, env: Env): AgentConfig {
   const key = `agents.${name}`;
   const values = object(raw, key);
   for (const unknown of Object.keys(values).filter((k) => !AGENT_KEYS.has(k))) throw new Error(`config.json: ${key}.${unknown} is not a key of an agent (use prompt, home, approvalTimeout, chat or compression)`);
@@ -127,20 +174,22 @@ function agent(dir: string, name: string, raw: unknown, common: string): AgentCo
   if (home !== undefined && (typeof home !== "string" || home === "")) throw new Error(`config.json: ${key}.home must be a path`);
   const homePath = home === undefined ? path.join(storeDir(dir, name), "home") : path.resolve(dir, expand(home));
   if (home !== undefined && !fs.statSync(homePath, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`config.json: ${key}.home: ${homePath} is not a directory`);
-  return { name, ...agentModels(values, key), home: homePath, prompt: promptText(prompt, `${key}.prompt`), common, approvalTimeout: duration(values.approvalTimeout, `${key}.approvalTimeout`) };
+  return { name, ...envModels(name, agentModels(values, key), env), home: homePath, prompt: promptText(prompt, `${key}.prompt`), common, approvalTimeout: duration(values.approvalTimeout, `${key}.approvalTimeout`) };
 }
 
-export function readConfig(dir: string): Config {
+export function readConfig(dir: string, env: Env = process.env): Config {
   const file = path.join(dir, "config.json");
   const values = object(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}, "the file");
   for (const key of Object.keys(MOVED)) if (key in values) throw new Error(`config.json: ${MOVED[key]}`);
   const entries = object(values.agents ?? {}, "agents");
   const agents = new Map<string, AgentConfig>();
   const common = values.prompt === undefined ? COMMON_PROMPT : promptText(values.prompt, "prompt");
-  for (const [name, raw] of Object.entries({ [DEFAULT_AGENT]: {}, ...entries })) {
+  const all = Object.entries({ [DEFAULT_AGENT]: {}, ...entries });
+  for (const [name] of all) {
     const error = agentNameError(name);
     if (error) throw new Error(`config.json: agents: ${error}`);
-    agents.set(name, agent(dir, name, raw, common));
   }
+  checkEnvNames(all.map(([name]) => name), env);
+  for (const [name, raw] of all) agents.set(name, agent(dir, name, raw, common, env));
   return { listen: listen(values), agents };
 }

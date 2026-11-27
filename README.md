@@ -242,6 +242,26 @@ Set both `engine` and `model` in each pair you supply. An optional `effort` sets
 
 Existing configurations can still use `engine` and `compressionEngine`. To migrate, replace them with `chat` and `compression` in the same edit. With the old keys, an omitted `compressionEngine` used the chat Engine. To keep that behavior for a Codex agent, set both pairs to `{ "engine": "codex", "model": "default" }`.
 
+Environment variables can select the models in place of `config.json`, for
+example to use other models on one computer:
+
+- `MEMBR_CHAT` and `MEMBR_COMPRESSION` set `chat` and `compression` for all
+  agents.
+- `MEMBR_AGENT_<NAME>_CHAT` and `MEMBR_AGENT_<NAME>_COMPRESSION` set them for
+  one agent. `<NAME>` is the agent's name in capitals, with `_` for each `-`:
+  `MEMBR_AGENT_DEEP_RESEARCH_CHAT` is for the agent `deep-research`.
+
+Write the value as `engine:model` or `engine:model:effort`, for example
+`MEMBR_CHAT=codex:gpt-6.2-astra:high`. The agent's own variable has priority,
+then the variable for all agents, then `config.json`. An empty variable has no
+effect. If two agents get the same variable name, as `a-b` and `a_b` do,
+membr does not start while one of their own variables is set.
+
+The server reads these variables only when it starts. `membr` gives them to a
+server that it starts, also through launchd. A server that runs already keeps
+its models, and a reload does not change them. To use new values, run
+`membr server stop`, then `membr`.
+
 The agent's own files, its store, are in `agents/<name>/` in the base
 directory, outside its home. No key moves them. Two agents can have the same
 home.

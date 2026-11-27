@@ -84,6 +84,13 @@ test("plist for a source run names bun, main.ts and server run, with no options"
 `);
 });
 
+test("plist passes the model variables to the server, and no other MEMBR variable", () => {
+  const env = { PATH: "/usr/bin", MEMBR_CHAT: "codex:gpt-6.2-astra:medium", MEMBR_COMPRESSION: "codex:gpt-6-luna", MEMBR_AGENT_DEEP_RESEARCH_CHAT: "claude:opus", MEMBR_CODEX_CLI_X: "/x", MEMBR_AGENT__CHAT: "claude:opus" };
+  expect(serviceSpec({ dir: "/data", env, execPath: "/x", entry: null }).env).toEqual({
+    PATH: "/usr/bin", MEMBR_CHAT: "codex:gpt-6.2-astra:medium", MEMBR_COMPRESSION: "codex:gpt-6-luna", MEMBR_AGENT_DEEP_RESEARCH_CHAT: "claude:opus",
+  });
+});
+
 test("plist for the compiled binary runs the binary itself", () => {
   const spec = serviceSpec({ dir: "/data", env: { PATH: "/usr/bin" }, execPath: "/usr/local/bin/membr", entry: null });
   expect(spec.program).toEqual(["/usr/local/bin/membr", "server", "run"]);

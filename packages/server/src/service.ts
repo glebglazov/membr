@@ -53,6 +53,9 @@ export function plistXml(spec: ServiceSpec): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n${render(plist, "")}</plist>\n`;
 }
 
+const PASSED = new Set(["PATH", "MEMBR_CLAUDE_CLI", "MEMBR_DIR"]);
+const MODEL_VARIABLE = /^MEMBR_(CHAT|COMPRESSION|AGENT_\w+_(CHAT|COMPRESSION))$/;
+
 // entry is the path of main.ts when running from source, and null when running as the compiled binary.
 export function serviceSpec(input: Readonly<{
   dir: string;
@@ -61,10 +64,10 @@ export function serviceSpec(input: Readonly<{
   entry: string | null;
 }>): ServiceSpec {
   const env: Record<string, string> = {};
-  // launchd starts with a minimal PATH, and the server runs claude and tailscale from it.
-  for (const key of ["PATH", "MEMBR_CLAUDE_CLI", "MEMBR_DIR"]) {
-    const value = input.env[key];
-    if (value) env[key] = value;
+  // launchd starts with a minimal PATH, and the server runs claude and tailscale from it. The model variables reach
+  // readConfig only through the plist.
+  for (const [key, value] of Object.entries(input.env)) {
+    if (value && (PASSED.has(key) || MODEL_VARIABLE.test(key))) env[key] = value;
   }
   return {
     label: serviceLabel(input.dir),
