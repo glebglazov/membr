@@ -13,7 +13,7 @@ export class TestClient {
     });
   }
 
-  static async connect(url: string, options: { token?: string | null; version?: string; kind?: "web" | "term"; headers?: Record<string, string> } = {}): Promise<TestClient> {
+  static async connect(url: string, options: { token?: string | null; version?: string; kind?: "web" | "term" | "adapter"; headers?: Record<string, string> } = {}): Promise<TestClient> {
     // lib.dom hides Bun's options overload when browser packages share this build.
     const Socket = WebSocket as typeof WebSocket & { new(url: string, options: Bun.WebSocketOptions): WebSocket };
     const socket = new Socket(url, { headers: options.headers });

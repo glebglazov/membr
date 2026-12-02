@@ -1,0 +1,10 @@
+{
+  "name": "@membr/adapter",
+  "private": true,
+  "type": "module",
+  "exports": "./src/run.ts",
+  "dependencies": {
+    "@membr/core": "workspace:*",
+    "@membr/protocol": "workspace:*"
+  }
+}

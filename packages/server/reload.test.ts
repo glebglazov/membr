@@ -75,7 +75,7 @@ test("the top-level prompt reaches every agent, is the built-in one when unset, 
 
 test("a reserved or malformed agent name is refused", () => {
   const dir = directory();
-  for (const name of ["server", "agent", "help"]) {
+  for (const name of ["server", "agent", "adapter", "help"]) {
     writeConfig(dir, { agents: { [name]: {} } });
     expect(() => readConfig(dir)).toThrow(`config.json: agents: ${name} is a membr command, so it cannot be an agent name`);
   }

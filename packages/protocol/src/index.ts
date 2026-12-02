@@ -1,6 +1,6 @@
 export const VERSION = "3.1";
 
-export type Hello = { type: "hello"; version: string; kind: "web" | "term"; device: null; token: string | null };
+export type Hello = { type: "hello"; version: string; kind: "web" | "term" | "adapter"; device: null; token: string | null };
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const MODELS = ["opus", "sonnet", "haiku"];
 export type Pick = { model: string; effort: typeof EFFORTS[number]; fast: boolean };
@@ -99,6 +99,8 @@ export type Read = { type: "read"; id: string } & (
 );
 // the most log entries one `entries` read may ask for
 export const MAX_ENTRIES_READ = 200;
+// the text of the note that the log writes when the user stops the turn
+export const STOP_NOTE = "The user stopped the turn.";
 export type Answer = { type: "answer"; id: string } & (
   | { ok: true; entry: number | null }
   | { ok: false; reason: string }
@@ -278,7 +280,7 @@ export function parseClientMessage(value: unknown): ClientMessage {
   const v = object(value);
   if (v.type === "hello") {
     if (v.device !== null) throw new Error("Device must be null in protocol v1");
-    return { type: "hello", version: version(v.version), kind: oneOf(v.kind, ["web", "term"]), device: null, token: nullable(v.token, string) };
+    return { type: "hello", version: version(v.version), kind: oneOf(v.kind, ["web", "term", "adapter"]), device: null, token: nullable(v.token, string) };
   }
   const requestId = id(v.id);
   if (v.type === "act") {

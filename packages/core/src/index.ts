@@ -69,7 +69,7 @@ export type Input =
   | { type: "reads" };
 export type ConnectionEvent = { type: "connecting" | "offline" };
 export type { Brief, Call } from "./briefs.ts";
-export { brief } from "./briefs.ts";
+export { brief, reportBrief, spawned, toolCall, toolEcho } from "./briefs.ts";
 export type Row =
   | { kind: "message"; entry: Entry }
   | { kind: "brief"; brief: Brief }
