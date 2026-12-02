@@ -1,4 +1,4 @@
-export const VERSION = "3.0";
+export const VERSION = "3.1";
 
 export type Hello = { type: "hello"; version: string; kind: "web" | "term"; device: null; token: string | null };
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -94,7 +94,11 @@ export type Read = { type: "read"; id: string } & (
   | { read: "when"; text: string; zone: string }
   // the next older page of the log's displayable entries, before this log index
   | { read: "page"; before: number }
+  // the log entries from index `from` up to but not including `before`, as the log holds them: a summarized range comes back as its messages
+  | { read: "entries"; from: number; before: number }
 );
+// the most log entries one `entries` read may ask for
+export const MAX_ENTRIES_READ = 200;
 export type Answer = { type: "answer"; id: string } & (
   | { ok: true; entry: number | null }
   | { ok: false; reason: string }
@@ -306,6 +310,12 @@ export function parseClientMessage(value: unknown): ClientMessage {
       case "import": return { ...base, read: "import", source: oneOf(v.source, ["claude-code", "codex", "claude.ai", "chatgpt"]), path: string(v.path), ...(v.files === undefined ? {} : { files: importFiles(v.files) }) };
       case "when": return { ...base, read: "when", text: string(v.text), zone: string(v.zone) };
       case "page": return { ...base, read: "page", before: integer(v.before) };
+      case "entries": {
+        const from = integer(v.from), before = integer(v.before);
+        if (before < from) throw new Error("Expected before to be at least from");
+        if (before - from > MAX_ENTRIES_READ) throw new Error(`Expected at most ${MAX_ENTRIES_READ} entries`);
+        return { ...base, read: "entries", from, before };
+      }
       default: throw new Error("Unknown read");
     }
   }

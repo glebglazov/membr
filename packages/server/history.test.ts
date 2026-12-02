@@ -67,3 +67,31 @@ test("a page read before an index inside a summary shows the whole summary", () 
   expect(page([{ l: 5, i: 0 }, { l: 0, i: 32 }], 10)).toEqual({ from: 0, indices: [] });
   expect(page([{ l: 0, i: 0 }, { l: 0, i: 1 }, { l: 1, i: 1 }, { l: 0, i: 4 }], 3)).toEqual({ from: 0, indices: [0, 1] });
 });
+
+test("an entries read gives every message of a range, also under a summary", async () => {
+  const client = await join();
+  client.read({ type: "read", id: "range", read: "entries", from: 20, before: 110 });
+  const reply = await client.wait("read", 0, (event) => event.id === "range");
+  expect(reply.entries.map((entry) => entry.i)).toEqual(Array.from({ length: 90 }, (_, k) => 20 + k));
+  expect(reply.entries[0]).toMatchObject({ kind: "unii", text: "message 20" });
+  expect(reply.from).toBe(20);
+  expect(reply.parts).toEqual([]);
+});
+
+test("an entries read past the end of the log gives only the entries that exist", async () => {
+  const client = await join();
+  client.read({ type: "read", id: "tail", read: "entries", from: 195, before: 300 });
+  expect((await client.wait("read", 0, (event) => event.id === "tail")).entries.map((entry) => entry.i)).toEqual([195, 196, 197, 198, 199]);
+  client.read({ type: "read", id: "beyond", read: "entries", from: 250, before: 260 });
+  expect((await client.wait("read", 0, (event) => event.id === "beyond")).entries).toEqual([]);
+});
+
+test("an entries read with a backwards or too wide range is refused", async () => {
+  const client = await join();
+  for (const [id, from, before] of [["backwards", 50, 49], ["wide", 0, 201]] as const) {
+    client.socket.send(JSON.stringify({ type: "read", id, read: "entries", from, before }));
+    await client.wait("error");
+    expect(client.events.filter((event) => event.type === "read" && event.id === id)).toEqual([]);
+    client.events.length = 0;
+  }
+});

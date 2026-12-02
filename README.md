@@ -424,7 +424,7 @@ all must match. The token stays in the base directory with mode `0600`.
 Send hello first:
 
 ```json
-{"type":"hello","version":"3.0","kind":"term","device":null,"token":"TOKEN"}
+{"type":"hello","version":"3.1","kind":"term","device":null,"token":"TOKEN"}
 ```
 
 The server sends one `history` event with the latest page of the chat's

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { VERSION, isScheduleAct, parseClientMessage, type AgentInfo, type ClientMessage, type Event, type Read } from "@membr/protocol";
+import { VERSION, isScheduleAct, parseClientMessage, type AgentInfo, type ClientMessage, type Entry, type Event, type Read } from "@membr/protocol";
 import { Log } from "./log.ts";
 import { Epochs } from "./epochs.ts";
 import { Chat } from "./chat.ts";
@@ -131,6 +131,15 @@ export class Room {
     }
     if (request.read === "page") {
       send({ type: "read", id: request.id, ...this.chat.page(request.before), parts: [], lines: [] });
+      return;
+    }
+    if (request.read === "entries") {
+      const entries: Entry[] = [];
+      for (let i = request.from; i < Math.min(request.before, this.log.count); i++) {
+        const entry = this.log.read(i);
+        if (entry) entries.push(entry);
+      }
+      send({ type: "read", id: request.id, entries, parts: [], lines: [], from: request.from });
       return;
     }
     if (request.read === "when") {
