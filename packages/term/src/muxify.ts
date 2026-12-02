@@ -10,10 +10,14 @@ export type PaneMarks = {
 // A command that hangs must not keep the terminal from closing.
 const TIMEOUT = 10_000;
 
-// Marks this terminal's tmux Pane so that Muxify shows it as the Agent membr. The conversation is the agent's name,
-// the one that `membr adapter AGENT` takes, so Muxify's Chat View reads the same chat. The Resume Command lets
-// Muxify's Reopen start the chat again while this process leads the Pane. Outside tmux it does nothing.
-export function markPane({ agent, env = process.env, pid = process.pid }: { agent: string; env?: Readonly<Record<string, string | undefined>>; pid?: number }): PaneMarks {
+// This very program, as absolute paths: a Host Server that SSH starts can have a PATH without membr or bun on it.
+const ADAPTER = [process.execPath, Bun.main, "adapter"];
+
+// Marks this terminal's tmux Pane so that Muxify shows it as the Agent membr. The Adapter is this program's
+// `adapter` command, and Muxify adds the conversation, the agent's name, as its last argument, so Muxify's Chat View
+// reads the same chat. The Resume Command lets Muxify's Reopen start the chat again while this process leads the
+// Pane. Outside tmux it does nothing.
+export function markPane({ agent, env = process.env, pid = process.pid, adapter = ADAPTER }: { agent: string; env?: Readonly<Record<string, string | undefined>>; pid?: number; adapter?: readonly string[] }): PaneMarks {
   const pane = env.TMUX_PANE;
   if (!pane) return { status() {}, close: () => Promise.resolve() };
   let queue = Promise.resolve();
@@ -26,7 +30,7 @@ export function markPane({ agent, env = process.env, pid = process.pid }: { agen
   };
   const set = (option: string, value: string) => ["set", "-p", "-t", pane, option, value];
   const unset = (option: string) => ["set", "-p", "-u", "-t", pane, option];
-  const agentMarks = [set("@muxify_agent", "membr"), set("@muxify_agent_conversation", agent)];
+  const agentMarks = [set("@muxify_agent", "membr"), set("@muxify_agent_conversation", agent), set("@muxify_agent_adapter", JSON.stringify(adapter))];
 
   // No turn has run yet, so the status stays unset.
   tmux([...agentMarks, set("@muxify_resume_command", `membr ${agent}`), set("@muxify_resume_pid", String(pid))]);
@@ -38,7 +42,7 @@ export function markPane({ agent, env = process.env, pid = process.pid }: { agen
       if (status !== null) tmux([...agentMarks, set("@muxify_agent_status", status)]);
     },
     close() {
-      tmux(["@muxify_agent", "@muxify_agent_conversation", "@muxify_agent_status", "@muxify_resume_command", "@muxify_resume_pid"].map(unset));
+      tmux(["@muxify_agent", "@muxify_agent_conversation", "@muxify_agent_adapter", "@muxify_agent_status", "@muxify_resume_command", "@muxify_resume_pid"].map(unset));
       return queue;
     },
   };

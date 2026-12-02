@@ -167,21 +167,14 @@ before it opens the chat, and membr prints the error.
 
 ## Show the chat in Muxify
 
-In tmux, a terminal chat marks its Pane for Muxify
-with no hook. It names the Agent `membr`, gives the agent's name as the
+In tmux, a terminal chat marks its Pane for Muxify with no hook and no
+config. It names the Agent `membr`, gives the agent's name as the
 conversation, writes the status of the chat, and tells Muxify's Reopen to run
-`membr AGENT`. It removes the marks when it closes. To show the chat in
-Muxify's Chat View, name the Adapter in Muxify's config:
-
-```yaml
-agents:
-  membr:
-    name: Membr
-    adapter: [membr, adapter]
-```
-
-Muxify then runs `membr adapter AGENT`, which reads the chat from the running
-server. Start the server with `membr server start` first.
+`membr AGENT`. It also names its Chat Adapter, `membr adapter`, by the full
+paths of bun and of membr, so Muxify can start it from a shell with a short
+`PATH`. It removes the marks when it closes. Muxify's Chat View then reads the
+chat from the running server, so start the server with `membr server start`
+first.
 
 ## Configure the server
 

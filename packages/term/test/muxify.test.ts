@@ -16,7 +16,8 @@ function tmuxServer(): { env: Record<string, string>; options(): Record<string, 
     env: { ...process.env as Record<string, string>, TMUX: `${socket},0,0`, TMUX_PANE: pane },
     options() {
       const lines = run("show-options", "-p", "-t", pane).stdout.toString().split("\n").filter((line) => line.startsWith("@muxify"));
-      return Object.fromEntries(lines.map((line) => { const space = line.indexOf(" "); return [line.slice(0, space), line.slice(space + 1).replace(/^"(.*)"$/, "$1")]; }));
+      const names = lines.map((line) => line.slice(0, line.indexOf(" ")));
+      return Object.fromEntries(names.map((name) => [name, run("show-options", "-p", "-v", "-t", pane, name).stdout.toString().replace(/\n$/, "")]));
     },
   };
 }
@@ -28,7 +29,7 @@ async function until(check: () => boolean, what: string): Promise<void> {
 
 test.skipIf(Bun.which("tmux") === null)("a terminal chat marks its Pane as the Agent membr with its conversation and status, and clears the marks when it closes", async () => {
   const server = tmuxServer();
-  const marks = markPane({ agent: "research", env: server.env, pid: 4242 });
+  const marks = markPane({ agent: "research", env: server.env, pid: 4242, adapter: ["/opt/bun", "/opt/membr/main.ts", "adapter"] });
   marks.status(null);
   marks.status("working");
   marks.status("blocked");
@@ -37,6 +38,7 @@ test.skipIf(Bun.which("tmux") === null)("a terminal chat marks its Pane as the A
   expect(server.options()).toEqual({
     "@muxify_agent": "membr",
     "@muxify_agent_conversation": "research",
+    "@muxify_agent_adapter": '["/opt/bun","/opt/membr/main.ts","adapter"]',
     "@muxify_agent_status": "blocked",
     "@muxify_resume_command": "membr research",
     "@muxify_resume_pid": "4242",

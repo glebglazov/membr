@@ -2,13 +2,13 @@
 
 Decided on 2026-12-02, at Gleb's request, to answer Muxify's ADR 0120 ("An Agent brings its own Chat Adapter as a process that speaks newline JSON on stdio").
 
-Muxify starts `membr adapter <agent>` once for each conversation that a Pane follows, and talks to it in newline JSON on stdin and stdout. The Adapter is a client of the hub, over the same WebSocket protocol as the terminal client. It never starts the server and never reads the Store. When the hub does not run, a follow or a request fails with `unavailable`, and the message says to start the server.
+Muxify starts membr's `adapter <agent>` command once for each conversation that a Pane follows, and talks to it in newline JSON on stdin and stdout. The Adapter is a client of the hub, over the same WebSocket protocol as the terminal client. It never starts the server and never reads the Store. When the hub does not run, a follow or a request fails with `unavailable`, and the message says to start the server.
 
 The hello of the Adapter says its kind is `adapter`. The terminal client and the Adapter share one connection module, `packages/term/src/socket.ts`: the hello, the reconnect delays, and the rule that a refusal ends the retries.
 
 ## The terminal chat names its Pane
 
-In tmux, the terminal client writes Muxify's Pane options itself: `@muxify_agent membr`, `@muxify_agent_conversation` with the agent's name, the status, and the Resume Command `membr AGENT` with its own pid. It removes them when it closes. The conversation is the argument that `membr adapter` takes, so the Pane and the Adapter agree in one repository. A hook in the user's config did this before, and the name and the conversation could drift from the Adapter there. Hooks stay for what is the user's own, such as a status in pop or a notification.
+In tmux, the terminal client writes Muxify's Pane options itself: `@muxify_agent membr`, `@muxify_agent_conversation` with the agent's name, `@muxify_agent_adapter` with the full paths of bun and of membr's entry and the word `adapter` (Muxify's "An Agent names its Chat Adapter in its Pane, not in the Config"), the status, and the Resume Command `membr AGENT` with its own pid. It removes them when it closes. The conversation is the argument that `membr adapter` takes, so the Pane and the Adapter agree in one repository. A hook in the user's config did this before, and the name and the conversation could drift from the Adapter there. Hooks stay for what is the user's own, such as a status in pop or a notification.
 
 ## What the Adapter sends
 
