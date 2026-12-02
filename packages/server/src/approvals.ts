@@ -1,4 +1,4 @@
-import type { Act, Answer, Event } from "@membr/protocol";
+import type { Act, Answer, AskClosedBy, Event } from "@membr/protocol";
 import { type Clock, systemClock } from "./clock.ts";
 import { type AllowRule, Log } from "./log.ts";
 
@@ -33,7 +33,7 @@ export class Approvals {
     const id = crypto.randomUUID();
     const event: Request = { type: "ask", id, ...rule };
     return new Promise<boolean>((resolve) => {
-      const abort = () => this.settle(id, false);
+      const abort = () => this.settle(id, false, "cancel");
       this.pending.set(id, { event, resolve, cleanup: () => signal?.removeEventListener("abort", abort), asked: this.clock.now(), unattended });
       signal?.addEventListener("abort", abort, { once: true });
       this.emit(event);
@@ -44,13 +44,13 @@ export class Approvals {
   answer(act: Extract<Act, { act: "answer" }>, turn: number, refusal?: string): Answer {
     const request = this.pending.get(act.approval);
     const result = this.log.apply(act, turn, refusal ?? (request ? undefined : "The approval is no longer pending"), request?.event);
-    if (result.fresh && result.answer.ok) this.settle(act.approval, act.choice !== "deny");
+    if (result.fresh && result.answer.ok) this.settle(act.approval, act.choice !== "deny", { answer: act.id });
     return result.answer;
   }
 
   rearm(): void { for (const id of this.pending.keys()) this.arm(id); }
 
-  cancel(): void { for (const id of this.pending.keys()) this.settle(id, false); }
+  cancel(): void { for (const id of this.pending.keys()) this.settle(id, false, "cancel"); }
 
   private arm(id: string): void {
     const request = this.pending.get(id);
@@ -58,7 +58,7 @@ export class Approvals {
     request.stopTimer?.();
     const limit = this.limit();
     const expire = () => {
-      this.settle(id, false);
+      this.settle(id, false, "timeout");
       this.note(`Nobody answered the approval for ${request.event.tool} within ${human(limit)}, so membr denied it.`);
     };
     const left = request.asked + limit - this.clock.now();
@@ -66,13 +66,13 @@ export class Approvals {
     else request.stopTimer = this.clock.wake(left, expire);
   }
 
-  private settle(id: string, allow: boolean): void {
+  private settle(id: string, allow: boolean, by: AskClosedBy): void {
     const request = this.pending.get(id);
     if (!request) return;
     this.pending.delete(id);
     request.cleanup();
     request.stopTimer?.();
-    this.emit({ type: "ask-closed", id });
+    this.emit({ type: "ask-closed", id, by });
     request.resolve(allow);
   }
 }

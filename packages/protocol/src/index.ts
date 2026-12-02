@@ -118,6 +118,7 @@ export type Context = { used: number; window: number } | "overflow" | null;
 // costs more and the model reads its context less well. A small window lowers it to 80%, so the next turn still fits.
 export const EPOCH_BUDGET = 220_000;
 export function epochLimit(window: number): number { return Math.min(EPOCH_BUDGET, Math.round(window * 0.8)); }
+export type AskClosedBy = { answer: string } | "timeout" | "cancel";
 export type Event =
   | { type: "ready"; version: string }
   | { type: "refused"; reason: string }
@@ -128,7 +129,8 @@ export type Event =
   | { type: "live"; text: string; subagent: string | null }
   | { type: "view"; parts: Part[]; lines?: MemoryLine[]; turn?: number }
   | { type: "ask"; id: string; tool: string; input: Record<string, unknown> }
-  | { type: "ask-closed"; id: string }
+  // `by` says what settled the ask: the answer act with that id, the unattended time limit, or anything else (a stop, an abort, a closing epoch)
+  | { type: "ask-closed"; id: string; by: AskClosedBy }
   | { type: "approval"; id: string; tool: string; input: Record<string, unknown> }
   | { type: "state"; state: State }
   | Answer
@@ -321,6 +323,10 @@ export function parseClientMessage(value: unknown): ClientMessage {
   }
   throw new Error("Unknown client message");
 }
+function askClosedBy(value: unknown): AskClosedBy {
+  if (typeof value === "string") return oneOf(value, ["timeout", "cancel"]);
+  return { answer: id(object(value).answer) };
+}
 export function parseEvent(value: unknown): Event {
   const v = object(value);
   switch (v.type) {
@@ -332,7 +338,7 @@ export function parseEvent(value: unknown): Event {
     case "live": return { type: "live", text: string(v.text), subagent: nullable(v.subagent, string) };
     case "view": return { type: "view", parts: list(v.parts, part), ...(v.lines === undefined ? {} : { lines: list(v.lines, memoryLine) }), ...(v.turn === undefined ? {} : { turn: integer(v.turn) }) };
     case "ask": return { type: "ask", id: id(v.id), tool: id(v.tool), input: object(v.input) };
-    case "ask-closed": return { type: "ask-closed", id: id(v.id) };
+    case "ask-closed": return { type: "ask-closed", id: id(v.id), by: askClosedBy(v.by) };
     case "approval": return { type: "approval", id: id(v.id), tool: id(v.tool), input: object(v.input) };
     case "answer":
       return boolean(v.ok)
