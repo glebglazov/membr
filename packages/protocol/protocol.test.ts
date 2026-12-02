@@ -131,3 +131,13 @@ test("a page read, a history event and a paged read reply round trip, and refuse
   expect<unknown>(parseEvent(reply)).toEqual(reply);
   expect<unknown>(parseEvent({ ...reply, from: undefined })).toEqual({ type: "read", id: "p", entries: [entry], parts: [], lines: [] });
 });
+
+test("an entries read round trips, and refuses a backwards or too wide range", async () => {
+  const { parseClientMessage, MAX_ENTRIES_READ } = await import("./src/index.ts");
+  const read = { type: "read", id: "r", read: "entries", from: 10, before: 10 + MAX_ENTRIES_READ } as const;
+  expect(parseClientMessage(read)).toEqual(read);
+  expect(parseClientMessage({ ...read, before: 10 })).toEqual({ ...read, before: 10 });
+  expect(() => parseClientMessage({ ...read, before: 9 })).toThrow("Expected before to be at least from");
+  expect(() => parseClientMessage({ ...read, before: 11 + MAX_ENTRIES_READ })).toThrow(`Expected at most ${MAX_ENTRIES_READ} entries`);
+  expect(() => parseClientMessage({ ...read, from: -1 })).toThrow("Expected a nonnegative integer");
+});

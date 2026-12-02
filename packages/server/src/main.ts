@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { lock } from "./lock.ts";
+import { holder, lock } from "./lock.ts";
 import { migrate } from "./migrate.ts";
 import { DEFAULT_AGENT, dataDir, readConfig } from "./config.ts";
 import type { Engine } from "./engine.ts";
@@ -11,6 +11,7 @@ export const HELP = `usage: membr [AGENT | URL] [--token TOKEN]
        membr agent list | new NAME
        membr server start | stop | status | reload | run
        membr export FILE | import FILE
+       membr adapter AGENT
 
 Opens the chat with an agent in this terminal. With no AGENT, it is the
 agent "default". membr starts the local server when it does not run.
@@ -34,6 +35,10 @@ Server:
 Archive:
   membr export FILE      save config.json and every agent to a .tar.gz, with no token
   membr import FILE      restore it into a new or empty base directory
+
+Muxify:
+  membr adapter AGENT    serve the chat of AGENT to Muxify as newline JSON on stdin
+                         and stdout, through the running local server
 
 Keys: Enter sends. Shift+Enter, Ctrl+J or a trailing \\ adds a line. Tab
 takes the chosen / completion, and Up and Down move through it. PageUp
@@ -85,6 +90,10 @@ export async function main(engine?: Engine) {
     const { exportArchive, importArchive } = await import("./archive.ts");
     return await print((command === "export" ? exportArchive : importArchive)(dir, sub!));
   }
+  if (command === "adapter") {
+    if (positionals.length !== 2) usage();
+    return await adapt(dir, sub!);
+  }
   if (command === "agent") {
     const { agentList, agentNew } = await import("./control.ts");
     if (sub === "list" && positionals.length === 2) return await print(agentList(dir));
@@ -114,6 +123,33 @@ export async function main(engine?: Engine) {
   }
   const { runTerm } = await import("../../term/src/run.ts");
   try { await runTerm({ url, token }); } catch (error) { fail(error); }
+  process.exit(0);
+}
+
+// The address and token of an agent's socket on the running local server. It never starts the server.
+function hubTarget(dir: string, agent: string): { url: string; token: string } {
+  const server = holder(dir);
+  if (!server?.url) throw new Error("the membr server does not run. Start it with membr server start.");
+  const url = new URL(`membr/${encodeURIComponent(agent)}/ws`, server.url);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return { url: url.href, token: fs.readFileSync(path.join(dir, "token"), "utf8").trim() };
+}
+
+async function adapt(dir: string, agent: string): Promise<never> {
+  try {
+    const { agents } = readConfig(dir);
+    if (!agents.has(agent)) throw new Error(`no agent ${agent}. Agents: ${[...agents.keys()].join(", ")}.`);
+  } catch (error) { fail(error); }
+  const { readLines, runAdapter } = await import("../../adapter/src/run.ts");
+  await runAdapter({
+    agent,
+    target: () => hubTarget(dir, agent),
+    lines: readLines(Bun.stdin.stream()),
+    write: (line) => { process.stdout.write(line + "\n"); },
+    log: (line) => console.error(line),
+  });
+  // Muxify reads the pipe to its end: the exit waits until stdout has taken every line.
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
   process.exit(0);
 }
 

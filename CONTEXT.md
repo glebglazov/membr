@@ -85,6 +85,10 @@ _Avoid_: storage, database, index
 A shell command that a terminal client runs on one event of its chat: the client opens or closes, or the chat status changes to working, blocked, done or failed. The user sets it in `hooks.json` in membr's config directory, outside the base directory. membr itself knows no tool that a hook drives.
 _Avoid_: integration, callback, after-turn command
 
+**Adapter**:
+The process `membr adapter AGENT`, which Muxify starts to show the chat of one agent in its Chat View. It reads Muxify's requests as lines of JSON on stdin, writes items and replies as lines on stdout, and gets the chat from the running hub like the terminal client does. It sends each log entry by its index, each open approval as an approval, and each subagent as a thread.
+_Avoid_: bridge, plugin, proxy, connector
+
 **Archive**:
 A .tar.gz of the base directory's config.json and every store, made by `membr export` and restored by `membr import`. It leaves out the token, the lock, serve.log, the machine files and epochs.json: they belong to one computer, so a copy gets its own.
 _Avoid_: backup, dump

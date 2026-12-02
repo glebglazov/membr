@@ -52,7 +52,7 @@ for (const choice of ["once", "deny"] as const) {
     expect(await a.wait("answer")).toEqual({ type: "answer", id: "winner", ok: true, entry: null });
     expect((await b.wait("answer")).ok).toBe(false);
     expect(await decision).toBe(choice === "once");
-    for (const client of [a, b]) expect(await client.wait("ask-closed")).toEqual({ type: "ask-closed", id: ask.id });
+    for (const client of [a, b]) expect(await client.wait("ask-closed")).toEqual({ type: "ask-closed", id: ask.id, by: { answer: "winner" } });
     const mark = b.events.length;
     b.act(answer);
     expect(await b.wait("answer", mark)).toEqual({ type: "answer", id: "winner", ok: true, entry: null });
@@ -130,7 +130,7 @@ for (const ending of ["abort", "stop", "close", "failure"] as const) {
     }
     expect(await pending).toBe(false);
     if (ending !== "close") {
-      expect(await a.wait("ask-closed")).toEqual({ type: "ask-closed", id: ask.id });
+      expect(await a.wait("ask-closed")).toEqual({ type: "ask-closed", id: ask.id, by: "cancel" });
       a.act({ type: "act", act: "answer", id: "too-late", approval: ask.id, choice: "always" });
       expect((await a.wait("answer", 0, (event) => event.id === "too-late")).ok).toBe(false);
     }
@@ -197,7 +197,7 @@ test("an unattended ask is denied at the limit with a note, and an interactive a
   await flush();
   expect(unattended.value).toBe(false);
   expect(notes).toEqual(["Nobody answered the approval for Bash within 10m, so membr denied it."]);
-  expect(events.filter((event) => event.type === "ask-closed")).toHaveLength(1);
+  expect(events.filter((event) => event.type === "ask-closed")).toEqual([{ type: "ask-closed", id: (events[0] as { id: string }).id, by: "timeout" }]);
   clock.advance(10 * 3_600_000);
   await flush();
   expect(interactive.value).toBeUndefined();

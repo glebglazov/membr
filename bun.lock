@@ -10,6 +10,13 @@
         "typescript": "5.9.3",
       },
     },
+    "packages/adapter": {
+      "name": "@membr/adapter",
+      "dependencies": {
+        "@membr/core": "workspace:*",
+        "@membr/protocol": "workspace:*",
+      },
+    },
     "packages/core": {
       "name": "@membr/core",
       "dependencies": {
@@ -97,6 +104,8 @@
     "@iconify/types": ["@iconify/types@2.0.0", "", {}, "sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg=="],
 
     "@iconify/utils": ["@iconify/utils@3.1.7", "", { "dependencies": { "@antfu/install-pkg": "^2.0.1", "@iconify/types": "^2.0.0", "import-meta-resolve": "^4.2.0" } }, "sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w=="],
+
+    "@membr/adapter": ["@membr/adapter@workspace:packages/adapter"],
 
     "@membr/core": ["@membr/core@workspace:packages/core"],
 

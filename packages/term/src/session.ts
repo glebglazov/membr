@@ -1,5 +1,5 @@
 import { act, createModel, hear, type Input, type Model } from "@membr/core";
-import { VERSION, parseEvent } from "@membr/protocol";
+import { openLink } from "./socket.ts";
 
 export type Session = {
   model(): Model;
@@ -21,62 +21,38 @@ export function newId(): string {
 
 // The socket adapter. It owns the connection lifecycle and the current Model, and nothing about the screen.
 export function connectSession(options: SessionOptions): Session {
-  const delays = options.delays ?? [1000, 2000, 4000, 8000];
   const listeners = new Set<() => void>();
   let model = createModel();
-  let socket: WebSocket | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let attempt = 0;
-  let closed = false;
 
   const change = (next: Model) => { model = next; for (const listener of listeners) listener(); };
 
   function input(value: Input) {
     const result = act(model, value);
     change(result.model);
-    for (const message of [...result.acts, ...result.reads]) {
-      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
-    }
+    for (const message of [...result.acts, ...result.reads]) link.send(message);
   }
 
-  function connect() {
-    change(hear(model, { type: "connecting" }));
-    const current = new WebSocket(options.url);
-    socket = current;
-    current.onopen = () => current.send(JSON.stringify({ type: "hello", version: VERSION, kind: "term", device: null, token: options.token }));
-    current.onmessage = (message) => {
-      if (socket !== current) return;
-      try {
-        const event = parseEvent(JSON.parse(String(message.data)));
-        change(hear(model, event));
-        if (event.type === "ready") { attempt = 0; input({ type: "flush" }); }
-        else if (event.type === "view") input({ type: "reads" });
-        else if (event.type === "when") input({ type: "schedule-save", id: newId() });
-      } catch {
-        change(hear(model, { type: "refused", reason: "The server sent an invalid response." }));
-        current.close();
-      }
-    };
-    current.onclose = (event) => {
-      if (socket !== current) return;
-      socket = null;
-      change(event.code === 1008 && model.connection !== "refused"
-        ? hear(model, { type: "refused", reason: "Access refused. Pass --token with the token that membr serve printed." })
-        : hear(model, { type: "offline" }));
-      if (closed || model.connection === "refused") return;
-      timer = setTimeout(connect, delays[Math.min(attempt++, delays.length - 1)]);
-    };
-  }
+  const link = openLink({
+    kind: "term",
+    target: () => ({ url: options.url, token: options.token }),
+    delays: options.delays,
+    accessRefused: "Access refused. Pass --token with the token that membr serve printed.",
+  }, {
+    connecting: () => change(hear(model, { type: "connecting" })),
+    event(event) {
+      change(hear(model, event));
+      if (event.type === "ready") input({ type: "flush" });
+      else if (event.type === "view") input({ type: "reads" });
+      else if (event.type === "when") input({ type: "schedule-save", id: newId() });
+    },
+    offline: () => change(hear(model, { type: "offline" })),
+    refused: (reason) => change(hear(model, { type: "refused", reason })),
+  });
 
-  connect();
   return {
     model: () => model,
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     input,
-    close() {
-      closed = true;
-      if (timer) clearTimeout(timer);
-      socket?.close();
-    },
+    close: () => link.close(),
   };
 }

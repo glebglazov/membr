@@ -165,6 +165,17 @@ terminal chat runs its own hooks, so two open terminals run each hook two
 times. The web client runs no hooks. An error in `hooks.json` stops `membr`
 before it opens the chat, and membr prints the error.
 
+## Show the chat in Muxify
+
+In tmux, a terminal chat marks its Pane for Muxify with no hook and no
+config. It names the Agent `membr`, gives the agent's name as the
+conversation, writes the status of the chat, and tells Muxify's Reopen to run
+`membr AGENT`. It also names its Chat Adapter, `membr adapter`, by the full
+paths of bun and of membr, so Muxify can start it from a shell with a short
+`PATH`. It removes the marks when it closes. Muxify's Chat View then reads the
+chat from the running server, so start the server with `membr server start`
+first.
+
 ## Configure the server
 
 The server reads `config.json` in the base directory. All keys are optional:
@@ -451,7 +462,7 @@ all must match. The token stays in the base directory with mode `0600`.
 Send hello first:
 
 ```json
-{"type":"hello","version":"3.0","kind":"term","device":null,"token":"TOKEN"}
+{"type":"hello","version":"3.1","kind":"term","device":null,"token":"TOKEN"}
 ```
 
 The server sends one `history` event with the latest page of the chat's

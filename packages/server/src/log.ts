@@ -3,7 +3,7 @@
 // Licensed under Apache-2.0. See licenses/UniiChat.txt.
 import fs from "node:fs";
 import path from "node:path";
-import { MODELS, parseApprovalMode, type ApprovalMode, parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
+import { MODELS, STOP_NOTE, parseApprovalMode, type ApprovalMode, parseEntry, parseEvent, parseFired, parsePick, parseSchedule, type Act, type Answer, type Notebook, type NotebookAct, type NotebookAuthor, type Entry, type Fired, type Pick, type ImportEstimate, type ImportMark, type Schedule, type ScheduleAct } from "@membr/protocol";
 import { syncDirectory } from "./durable.ts";
 import { Journal } from "./journal.ts";
 
@@ -247,7 +247,7 @@ export class Log {
     const entry = refusal ? null : approvalMode ? this.entry("note", `Chat approval mode set to ${approvalMode.value}. It applies to new epochs.`)
       : act.act === "say"
       ? this.entry("user", act.text, act.images)
-      : act.act === "stop" && act.subagent === null ? this.entry("note", "The user stopped the turn.")
+      : act.act === "stop" && act.subagent === null ? this.entry("note", STOP_NOTE)
       : act.act === "goal" && act.text === null && this.savedGoal.value !== null ? this.entry("note", "Goal halted by the user.") : null;
     const pick = !refusal && act.act === "pick" && source && "engine" in source ? { revision: this.pickRevision + 1, value: act.pick, ...source } : undefined;
     const goal = !refusal && act.act === "goal" ? { revision: this.savedGoal.revision + 1, value: act.text } : undefined;

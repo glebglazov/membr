@@ -43,7 +43,7 @@ function describe(tool: string, input: unknown): string {
 }
 
 // Tool entries are {id, name, input} JSON from the engine, or "name input" text from an imported chat.
-function call(entry: Entry): Pending {
+export function toolCall(entry: Entry): Pending {
   const parsed = object(json(entry.text));
   let name = string(parsed.name), input: unknown = parsed.input, id: string | null = string(parsed.id) || null;
   if (!name) {
@@ -58,21 +58,21 @@ function call(entry: Entry): Pending {
 }
 
 // Echo entries are {id, text, error} JSON from the engine, or plain text from an imported chat.
-function echo(entry: Entry): { id: string | null; text: string; error: boolean } {
+export function toolEcho(entry: Entry): { id: string | null; text: string; error: boolean } {
   const parsed = object(json(entry.text));
   return typeof parsed.text === "string"
     ? { id: string(parsed.id) || null, text: parsed.text, error: parsed.error === true }
     : { id: null, text: entry.text, error: false };
 }
 
-function spawned(call: Call): { name: string; task: string }[] {
+export function spawned(call: Call): { name: string; task: string }[] {
   const tasks = Array.isArray(object(call.input).tasks) ? object(call.input).tasks as unknown[] : [];
   const asked = tasks.map((task) => typeof task === "string" ? { name: "", task } : { name: string(object(task).name), task: string(object(task).task) });
   const started = /^Started (.+?)\. /.exec(call.result?.text ?? "")?.[1].split(", ");
   return asked.map((task, index) => ({ name: started?.[index] ?? task.name, task: task.task }));
 }
 
-function report(entry: Entry): Brief {
+export function reportBrief(entry: Entry): Brief {
   const head = /^\[([^\]]+)\] (?:report|reply)\n/.exec(entry.text);
   if (!head) return { kind: "note", i: entry.i, text: entry.text };
   return { kind: "report", i: entry.i, subagent: head[1], text: entry.text.slice(head[0].length).replace(/\nFull chat: zoom\("[^"]*"\)$/, "") };
@@ -96,9 +96,9 @@ export function brief(entries: Entry[]): Item[] {
     run = [];
   };
   for (const entry of entries) {
-    if (entry.kind === "tool") { run.push(call(entry)); continue; }
+    if (entry.kind === "tool") { run.push(toolCall(entry)); continue; }
     if (entry.kind === "echo") {
-      const result = echo(entry);
+      const result = toolEcho(entry);
       const open = run.find((pending) => pending.call.result === null && result.id !== null && pending.id === result.id)
         ?? (result.id === null ? run.findLast((pending) => pending.call.result === null) : undefined);
       if (open) open.call.result = { i: entry.i, text: result.text, error: result.error };
@@ -106,7 +106,7 @@ export function brief(entries: Entry[]): Item[] {
       continue;
     }
     flush();
-    if (entry.kind === "work") add(report(entry));
+    if (entry.kind === "work") add(reportBrief(entry));
     else if (entry.kind === "note") add({ kind: "note", i: entry.i, text: entry.text });
     else out.push({ kind: "message", entry });
   }

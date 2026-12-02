@@ -1,6 +1,6 @@
-export const VERSION = "3.0";
+export const VERSION = "3.1";
 
-export type Hello = { type: "hello"; version: string; kind: "web" | "term"; device: null; token: string | null };
+export type Hello = { type: "hello"; version: string; kind: "web" | "term" | "adapter"; device: null; token: string | null };
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const MODELS = ["opus", "sonnet", "haiku"];
 export type ApprovalMode = "auto" | "manual";
@@ -96,7 +96,13 @@ export type Read = { type: "read"; id: string } & (
   | { read: "when"; text: string; zone: string }
   // the next older page of the log's displayable entries, before this log index
   | { read: "page"; before: number }
+  // the log entries from index `from` up to but not including `before`, as the log holds them: a summarized range comes back as its messages
+  | { read: "entries"; from: number; before: number }
 );
+// the most log entries one `entries` read may ask for
+export const MAX_ENTRIES_READ = 200;
+// the text of the note that the log writes when the user stops the turn
+export const STOP_NOTE = "The user stopped the turn.";
 export type Answer = { type: "answer"; id: string } & (
   | { ok: true; entry: number | null }
   | { ok: false; reason: string }
@@ -116,6 +122,7 @@ export type Context = { used: number; window: number } | "overflow" | null;
 // costs more and the model reads its context less well. A small window lowers it to 80%, so the next turn still fits.
 export const EPOCH_BUDGET = 220_000;
 export function epochLimit(window: number): number { return Math.min(EPOCH_BUDGET, Math.round(window * 0.8)); }
+export type AskClosedBy = { answer: string } | "timeout" | "cancel";
 export type Event =
   | { type: "ready"; version: string }
   | { type: "refused"; reason: string }
@@ -126,7 +133,8 @@ export type Event =
   | { type: "live"; text: string; subagent: string | null }
   | { type: "view"; parts: Part[]; lines?: MemoryLine[]; turn?: number }
   | { type: "ask"; id: string; tool: string; input: Record<string, unknown> }
-  | { type: "ask-closed"; id: string }
+  // `by` says what settled the ask: the answer act with that id, the unattended time limit, or anything else (a stop, an abort, a closing epoch)
+  | { type: "ask-closed"; id: string; by: AskClosedBy }
   | { type: "approval"; id: string; tool: string; input: Record<string, unknown> }
   | { type: "state"; state: State }
   | Answer
@@ -275,7 +283,7 @@ export function parseClientMessage(value: unknown): ClientMessage {
   const v = object(value);
   if (v.type === "hello") {
     if (v.device !== null) throw new Error("Device must be null in protocol v1");
-    return { type: "hello", version: version(v.version), kind: oneOf(v.kind, ["web", "term"]), device: null, token: nullable(v.token, string) };
+    return { type: "hello", version: version(v.version), kind: oneOf(v.kind, ["web", "term", "adapter"]), device: null, token: nullable(v.token, string) };
   }
   const requestId = id(v.id);
   if (v.type === "act") {
@@ -310,10 +318,20 @@ export function parseClientMessage(value: unknown): ClientMessage {
       case "import": return { ...base, read: "import", source: oneOf(v.source, ["claude-code", "codex", "claude.ai", "chatgpt"]), path: string(v.path), ...(v.files === undefined ? {} : { files: importFiles(v.files) }) };
       case "when": return { ...base, read: "when", text: string(v.text), zone: string(v.zone) };
       case "page": return { ...base, read: "page", before: integer(v.before) };
+      case "entries": {
+        const from = integer(v.from), before = integer(v.before);
+        if (before < from) throw new Error("Expected before to be at least from");
+        if (before - from > MAX_ENTRIES_READ) throw new Error(`Expected at most ${MAX_ENTRIES_READ} entries`);
+        return { ...base, read: "entries", from, before };
+      }
       default: throw new Error("Unknown read");
     }
   }
   throw new Error("Unknown client message");
+}
+function askClosedBy(value: unknown): AskClosedBy {
+  if (typeof value === "string") return oneOf(value, ["timeout", "cancel"]);
+  return { answer: id(object(value).answer) };
 }
 export function parseEvent(value: unknown): Event {
   const v = object(value);
@@ -326,7 +344,7 @@ export function parseEvent(value: unknown): Event {
     case "live": return { type: "live", text: string(v.text), subagent: nullable(v.subagent, string) };
     case "view": return { type: "view", parts: list(v.parts, part), ...(v.lines === undefined ? {} : { lines: list(v.lines, memoryLine) }), ...(v.turn === undefined ? {} : { turn: integer(v.turn) }) };
     case "ask": return { type: "ask", id: id(v.id), tool: id(v.tool), input: object(v.input) };
-    case "ask-closed": return { type: "ask-closed", id: id(v.id) };
+    case "ask-closed": return { type: "ask-closed", id: id(v.id), by: askClosedBy(v.by) };
     case "approval": return { type: "approval", id: id(v.id), tool: id(v.tool), input: object(v.input) };
     case "answer":
       return boolean(v.ok)

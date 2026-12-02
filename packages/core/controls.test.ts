@@ -142,7 +142,7 @@ test("S2 approval cards keep tool input, wait for shared closure, and resend eac
     model = hear(model, { type: "ask", id: "approval", tool: "Bash", input: { command: "pwd" } });
     model = hear(model, { type: "ready", version: "1.0" });
     expect(act(model, { type: "flush" }).acts).toEqual(answer.acts);
-    model = hear(model, { type: "ask-closed", id: "approval" });
+    model = hear(model, { type: "ask-closed", id: "approval", by: "cancel" });
     expect(model.approvals.size).toBe(0);
     model = hear(model, { type: "answer", id: "answer", ok: true, entry: null });
     expect(model.pending.size).toBe(0);
@@ -153,7 +153,7 @@ test("S2 approval cards keep tool input, wait for shared closure, and resend eac
 test("S2 a peer answer and legacy approval event use the same card state", () => {
   const asked = hear(ready(), { type: "approval", id: "legacy", tool: "Read", input: { path: "file" } });
   expect(asked.approvals.get("legacy")?.tool).toBe("Read");
-  expect(hear(asked, { type: "ask-closed", id: "legacy" }).approvals.size).toBe(0);
+  expect(hear(asked, { type: "ask-closed", id: "legacy", by: "cancel" }).approvals.size).toBe(0);
 });
 
 test("S2 cache share uses the latest completed turn and includes cache writes", () => {
