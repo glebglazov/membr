@@ -6,6 +6,10 @@ Muxify starts `membr adapter <agent>` once for each conversation that a Pane fol
 
 The hello of the Adapter says its kind is `adapter`. The terminal client and the Adapter share one connection module, `packages/term/src/socket.ts`: the hello, the reconnect delays, and the rule that a refusal ends the retries.
 
+## The terminal chat names its Pane
+
+In tmux, the terminal client writes Muxify's Pane options itself: `@muxify_agent membr`, `@muxify_agent_conversation` with the agent's name, the status, and the Resume Command `membr AGENT` with its own pid. It removes them when it closes. The conversation is the argument that `membr adapter` takes, so the Pane and the Adapter agree in one repository. A hook in the user's config did this before, and the name and the conversation could drift from the Adapter there. Hooks stay for what is the user's own, such as a status in pop or a notification.
+
 ## What the Adapter sends
 
 - **An Entry's index is the log index.** The log has no gaps, so the index is dense. The hub's `entries` read gives the log and ignores summaries, so the Adapter sends no summary item and no Marker at an epoch change. A follow reads the log in one path for the first sync, for a live entry and for a reconnect: a live event only tells the Adapter that the count grew.
@@ -32,4 +36,5 @@ The hello of the Adapter says its kind is `adapter`. The terminal client and the
 - The hello has a third kind, `adapter`. A hub from before this change refuses the hello, so the Adapter and the hub come from one release.
 - `STOP_NOTE`, the text of the note that a stop writes, is now in the protocol package, because the Adapter reads it.
 - The Adapter does not show an image.
+- Every terminal chat in tmux writes the Muxify options, also when Muxify does not run. tmux keeps them on the Pane and nothing else reads them.
 - The 2 s hold for a spawn result and the 30 s limit on a reply from the hub are the Adapter's own choices. The hub does not know them.

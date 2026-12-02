@@ -4,6 +4,7 @@ import { App } from "./app.ts";
 import { terminalInput } from "./terminal.ts";
 import { connectSession } from "./session.ts";
 import { hooksFile, readHooks, startHooks } from "./hooks.ts";
+import { markPane } from "./muxify.ts";
 
 export const DEFAULT_URL = "ws://127.0.0.1:8788/ws";
 // Accepts the server's web address as well, so the sign-in link that membr status prints works, token included.
@@ -26,8 +27,12 @@ export async function runTerm(options: { url?: string; token?: string | null }):
   const session = connectSession({ url, token: options.token ?? token });
   const terminal = terminalInput(process.stdin, process.stdout);
   const runner = startHooks({ hooks, agent });
+  const marks = markPane({ agent });
   // An older server sends no status, so its chat runs only the open and close hooks.
-  const unsubscribe = session.subscribe(() => { const status = session.model().state.status; if (status !== undefined) runner.status(status); });
+  const unsubscribe = session.subscribe(() => {
+    const status = session.model().state.status;
+    if (status !== undefined) { runner.status(status); marks.status(status); }
+  });
   try {
     // The app draws and scrolls the transcript itself, so the alternate screen keeps old frames out of the scrollback and tells tmux that the app owns the screen.
     const app = render(createElement(App, { session, agent, mouse: terminal.mouse, editor: terminal.edit }), { stdin: terminal.stdin, kittyKeyboard: { mode: "auto" }, alternateScreen: true });
@@ -36,6 +41,6 @@ export async function runTerm(options: { url?: string; token?: string | null }):
     terminal.close();
     session.close();
     unsubscribe();
-    await runner.close();
+    await Promise.all([runner.close(), marks.close()]);
   }
 }
