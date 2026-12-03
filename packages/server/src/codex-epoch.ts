@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CodexRpc } from "./codex-rpc.ts";
 import { codexTools } from "./codex-tools.ts";
-import { EFFORTS, NO_USAGE, type Context, type Effort, type EngineEvent, type Epoch, type EpochOptions, type From, type Pick, type Usage } from "./engine.ts";
+import { EFFORTS, NO_USAGE, type Context, type Effort, type EngineEvent, type Epoch, type EpochOptions, type FirstInput, type From, type Pick, type Usage } from "./engine.ts";
 import type { Image } from "./images.ts";
 
 const id = z.object({ id: z.string().min(1) });
@@ -64,7 +64,7 @@ function toolOutput(item: Item): string {
   }
 }
 
-export function openCodex(view: string, options: EpochOptions): Epoch {
+export function openCodex(view: string, options: EpochOptions, opening?: FirstInput): Epoch {
   let controller!: ReadableStreamDefaultController<EngineEvent>;
   const events = new ReadableStream<EngineEvent>({ start(sink) { controller = sink; } });
   let closed = false;
@@ -318,7 +318,7 @@ export function openCodex(view: string, options: EpochOptions): Epoch {
     }
   }
   void schedule(init);
-  return {
+  const epoch: Epoch = {
     defaultModel: threadModel.promise,
     events: events.values({ preventCancel: true }),
     send(text, _priority, from, images = []) {
@@ -357,4 +357,6 @@ export function openCodex(view: string, options: EpochOptions): Epoch {
     },
     close,
   };
+  if (opening) epoch.send(opening.text, "next", opening.from);
+  return epoch;
 }

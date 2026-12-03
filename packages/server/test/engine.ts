@@ -1,5 +1,5 @@
 import type { Skill, Time } from "@membr/protocol";
-import { NO_USAGE, type Account, type Compaction, type Engine, type EngineEvent, type Epoch, type EpochOptions, type From, type Pick, type Priority, type Usage } from "../src/engine.ts";
+import { NO_USAGE, type Account, type Compaction, type Engine, type EngineEvent, type Epoch, type EpochOptions, type FirstInput, type From, type Pick, type Priority, type Usage } from "../src/engine.ts";
 
 export const END: Extract<EngineEvent, { kind: "end" }> = { kind: "end", reply: "", error: null, usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }, context: null, fast: null, through: 0 };
 type Message = { text: string; priority: Priority; from: From; images?: import("../src/images.ts").Image[] };
@@ -15,7 +15,7 @@ export class FakeEpoch implements Epoch {
   onInterrupt: Epoch["interrupt"] = async () => {};
   onPick: (pick: Pick) => Promise<void> = async () => {};
 
-  constructor(readonly view: string, readonly options: EpochOptions, private readonly script: (epoch: FakeEpoch, message: Message) => void) {}
+  constructor(readonly view: string, readonly options: EpochOptions, private readonly script: (epoch: FakeEpoch, message: Message) => void, readonly first?: FirstInput) {}
 
   send(text: string, priority: Priority, from: From, images?: import("../src/images.ts").Image[]): number {
     if (this.closed) throw new Error("The fake epoch is closed");
@@ -51,11 +51,12 @@ export class FakeEngine implements Engine {
   readonly whens: Array<{ text: string; zone: string; now: Date }> = [];
   onWhen: (text: string, zone: string, now: Date) => Promise<{ when: Time; phrase: string }> = async () => { throw new Error("No time reading was scripted"); };
   constructor(private readonly script: (epoch: FakeEpoch, message: Message) => void = () => {}) {}
-  open(view: string, options: EpochOptions): Epoch {
-    const epoch = new FakeEpoch(view, options, this.script);
+  open(view: string, options: EpochOptions, first?: FirstInput): Epoch {
+    const epoch = new FakeEpoch(view, options, this.script, first);
     this.epochs.push(epoch);
     epoch.emit({ kind: "session", id: `fake-session-${this.epochs.length}` });
     if (this.skills.length) epoch.emit({ kind: "skills", skills: this.skills });
+    if (first) epoch.send(first.text, "next", first.from);
     return epoch;
   }
   readonly compactModels: Array<string | undefined> = [];

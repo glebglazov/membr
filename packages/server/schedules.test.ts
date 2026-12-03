@@ -191,7 +191,8 @@ test("a run subagent schedule spawns schedule-<id> in the author's voice, its as
   clock.until(at("09:00:00"));
   await client.wait("entry", 0, (event) => event.entry.text === `Schedule ${id} started a subagent.`);
   const child = engine.epochs[1]!;
-  expect(child.messages[0]).toEqual({ text: TEXT, priority: "now", from: "user" });
+  expect(child.first).toEqual({ text: TEXT, from: "user" });
+  expect(child.messages).toEqual([{ text: TEXT, priority: "next", from: "user" }]);
   expect(child.options.schedules).toBeUndefined();
   expect(child.options.subagents).toBeUndefined();
   await client.wait("state", 0, (event) => event.state.subagents.includes(`schedule-${id}`));

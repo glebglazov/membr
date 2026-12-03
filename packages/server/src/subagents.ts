@@ -144,16 +144,18 @@ export class Subagents implements SubagentTools {
   private start(subagent: Subagent, task: Task, effort: Effort | undefined, unattended: boolean): void {
     const halt = new AbortController();
     const { subagents: _, schedules: __, notebook: ___, ...options } = this.options();
+    const from = task.from ?? "membr";
+    this.append(subagent, "user", task.task);
     const session = this.engine.open(this.opening() + `\n\nYou are subagent ${subagent.name}.`, { ...options, defaultPick: !effort && options.defaultPick, append: options.append + "\n\n" + SUB_HEAD, pick: { ...options.pick, effort: effort ?? options.pick.effort }, ask: (tool, input, signal) => {
       if (subagent.state.phase !== "running") return Promise.resolve(false);
       return this.ask(tool, input, signal ? AbortSignal.any([signal, halt.signal]) : halt.signal, unattended);
-    } });
+    } }, { text: task.task, from });
     // The main agent did not spawn a scheduled run, so its report says where it came from.
     const origin = task.schedule === undefined ? {} : { schedule: task.schedule, origin: `Schedule ${task.schedule} started this subagent at its time, with the task ${task.from === "user" ? "the user scheduled" : "you scheduled"}: ${task.task}\nTell the user what it found.\n\n` };
-    const run: Run = { phase: "running", session, sent: 0, replies: [], halt, ...origin };
+    const run: Run = { phase: "running", session, sent: 1, replies: [], halt, ...origin };
     subagent.state = run;
     void this.listen(subagent, run);
-    this.send(subagent, run, task.task, "now", task.from);
+    this.change();
   }
 
   private send(subagent: Subagent, run: Run, text: string, priority: "now" | "next", from: From = "membr"): void {

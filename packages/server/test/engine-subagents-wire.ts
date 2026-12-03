@@ -2,7 +2,7 @@ import { mock } from "bun:test";
 import { z } from "zod";
 
 type WireTool = { name: string; description: string; handler: (input: unknown) => Promise<unknown> };
-type Message = { uuid: string; isSynthetic: boolean; message: { content: string } };
+type Message = { uuid: string; isSynthetic: boolean; priority: string; message: { content: string } };
 type Call = { tools: Array<{ name: string; description: string }>; allowed?: string[]; messages: Message[] };
 const calls: Call[] = [];
 const answers: unknown[] = [];
@@ -39,9 +39,9 @@ const main = claude.open("view", { ...options, ask: async (tool) => { requests.p
 main.send("Work", "now", "user");
 for await (const event of main.events) if (event.kind === "end") break;
 main.close();
-const child = claude.open("view and saved subagent chat", options);
-child.send("Agent task", "now", "membr");
+const child = claude.open("view and saved subagent chat", options, { text: "Agent task", from: "membr" });
 child.send("Agent correction", "next", "membr");
-for await (const event of child.events) if (event.kind === "end" && event.through === 2) break;
+const childEnds: number[] = [];
+for await (const event of child.events) if (event.kind === "end" && childEnds.push(event.through) && event.through === 2) break;
 child.close();
-console.log(JSON.stringify({ calls, answers, delegated, permissions, requests }));
+console.log(JSON.stringify({ calls, answers, delegated, permissions, requests, childEnds }));

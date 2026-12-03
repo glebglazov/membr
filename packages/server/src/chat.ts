@@ -64,7 +64,7 @@ export class Chat {
     for (const turn of interrupted) log.finish(turn, "The server restarted before the turn ended.");
     if (interrupted.length) this.ending = "failed";
     this.view = new View(dir, log, tree, this.options.pick);
-    this.subagents = new Subagents(dir, { open: (view, options) => this.engineFor(this.session.chat.engine).open(view, options) }, () => this.options, () => this.opening(), this.approvals.ask, emit, () => this.change(), (text, stopped, schedule) => this.report(text, stopped, schedule));
+    this.subagents = new Subagents(dir, { open: (view, options, first) => this.engineFor(this.session.chat.engine).open(view, options, first) }, () => this.options, () => this.opening(), this.approvals.ask, emit, () => this.change(), (text, stopped, schedule) => this.report(text, stopped, schedule));
     memory.subagents = this.subagents;
     this.options.subagents = {
       spawn: (tasks, effort) => { this.canDelegate(); return this.subagents.spawn(tasks, effort, unattended(this.turn)); },

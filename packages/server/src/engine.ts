@@ -52,6 +52,9 @@ export type Priority = "now" | "next";
 // consent to a tool call.
 export type From = "user" | "membr";
 
+// The input that opens an epoch together with its view, such as a subagent's task.
+export type FirstInput = { text: string; from: From };
+
 // the tokens of one turn: `input` is the part not read from the cache
 export type Usage = { input: number; cacheRead: number; cacheWrite: number; output: number };
 export const NO_USAGE: Usage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -108,7 +111,9 @@ export type Account = {
 };
 
 export interface Engine {
-  open(view: string, options: EpochOptions): Epoch;
+  // first is input 1. It goes in with the view, and the epoch reports the view's turn like any other,
+  // so work that the model starts on the view alone reaches the log.
+  open(view: string, options: EpochOptions, first?: FirstInput): Epoch;
   compact(prompt: string, model?: string, effort?: Effort): Promise<Compaction>;
   checkGoal(goal: string, chat: string, signal: AbortSignal, model?: string): Promise<boolean>;
   // the time words of a text as a Time, and those exact words; throws on an answer it cannot read
@@ -281,7 +286,7 @@ export function memoryTools(options: EpochOptions) {
   return defs;
 }
 
-function open(view: string, options: EpochOptions): Epoch {
+function open(view: string, options: EpochOptions, first?: FirstInput): Epoch {
   const inbox = new Inbox();
   const defs = memoryTools(options);
   const mcpServers = options.memory ? { memory: createSdkMcpServer({ name: "memory", version: "1", tools: defs.map(({ def }) => def) }) } : undefined;
@@ -309,10 +314,17 @@ function open(view: string, options: EpochOptions): Epoch {
     },
   });
   inbox.push(message(view, "next", "membr"));
-  let viewing = true;
+  // With no first input, the view's turn only loads memory: its events are dropped and later input waits for its end.
+  let viewing = first === undefined;
   let sequence = 0;
   let through = 0;
   const pending = new Map<string, number>();
+  if (first) {
+    // next, not now: now would cut the view's turn before the model reads the view
+    const input = message(first.text, "next", first.from);
+    pending.set(input.uuid, ++sequence);
+    inbox.push(input);
+  }
   const waiting: SDKUserMessage[] = [];
   let stopped: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   let interruptAccepted = false;

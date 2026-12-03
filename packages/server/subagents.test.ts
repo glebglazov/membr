@@ -50,7 +50,9 @@ test("a subagent report starts a main turn after the main turn ends", async () =
   expect(child.options.append).toContain("Keep the project rules.");
   expect(child.options.append).toContain("Your final reply is your report to membr.");
   expect(child.options.pick.effort).toBe("low");
-  expect(child.messages[0]).toEqual({ text: "Find the answer", priority: "now", from: "membr" });
+  // The task opens the epoch with the view, so the subagent never runs a turn without it.
+  expect(child.first).toEqual({ text: "Find the answer", from: "membr" });
+  expect(child.messages).toEqual([{ text: "Find the answer", priority: "next", from: "membr" }]);
   expect(fs.readFileSync(path.join(defaultStore(dir), "docs/subagent/helper.jsonl"), "utf8")).toContain("Find the answer");
   main.emit(END);
   await client.wait("state", 0, (event) => !event.state.busy && event.state.subagents.includes("helper"));

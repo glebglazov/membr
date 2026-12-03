@@ -103,9 +103,11 @@ test("main MCP registers spawn and tell while child input stays synthetic", asyn
   expect(wire.calls[1].tools.map((tool: { name: string }) => tool.name)).toEqual(["zoom", "date"]);
   expect(wire.delegated).toEqual([{ tasks: [{ name: "reader", task: "Task" }], effort: "high" }, { name: "reader", message: "More" }]);
   expect(wire.answers).toEqual([{ content: [{ type: "text", text: "Started reader." }] }, { content: [{ type: "text", text: "Sent." }] }]);
-  expect(wire.calls[1].messages.map((message: { isSynthetic: boolean; message: { content: string } }) => [message.isSynthetic, message.message.content])).toEqual([
-    [true, "[membr]\nview and saved subagent chat"], [true, "[membr]\nAgent task"], [true, "[membr]\nAgent correction"],
+  expect(wire.calls[1].messages.map((message: { isSynthetic: boolean; priority: string; message: { content: string } }) => [message.isSynthetic, message.priority, message.message.content])).toEqual([
+    [true, "next", "[membr]\nview and saved subagent chat"], [true, "next", "[membr]\nAgent task"], [true, "next", "[membr]\nAgent correction"],
   ]);
+  // A subagent's view turn is a turn of its own: if the model starts work on the view, the log holds that work.
+  expect(wire.childEnds).toEqual([0, 1, 2]);
 });
 
 test("the Engine sends text and image-only inputs as SDK image blocks", async () => {
