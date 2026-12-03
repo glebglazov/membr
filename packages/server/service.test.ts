@@ -91,6 +91,13 @@ test("plist passes the model variables to the server, and no other MEMBR variabl
   });
 });
 
+test("plist passes vakhter token references, and not the gateway token itself", () => {
+  const env = { PATH: "/usr/bin", GH_TOKEN: "vakhter://github#work", TODOIST_API_TOKEN: "vakhter://todoist#you", VAKHTER_TOKEN: "vk_not_a_reference", OPENAI_API_KEY: "sk-real" };
+  expect(serviceSpec({ dir: "/data", env, execPath: "/x", entry: null }).env).toEqual({
+    PATH: "/usr/bin", GH_TOKEN: "vakhter://github#work", TODOIST_API_TOKEN: "vakhter://todoist#you",
+  });
+});
+
 test("plist for the compiled binary runs the binary itself", () => {
   const spec = serviceSpec({ dir: "/data", env: { PATH: "/usr/bin" }, execPath: "/usr/local/bin/membr", entry: null });
   expect(spec.program).toEqual(["/usr/local/bin/membr", "server", "run"]);

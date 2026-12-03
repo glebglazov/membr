@@ -54,6 +54,7 @@ export function plistXml(spec: ServiceSpec): string {
 }
 
 const PASSED = new Set(["PATH", "MEMBR_CLAUDE_CLI", "MEMBR_DIR"]);
+const TOKEN_REFERENCE = "vakhter://";
 const MODEL_VARIABLE = /^MEMBR_(CHAT|COMPRESSION|AGENT_\w+_(CHAT|COMPRESSION))$/;
 
 // entry is the path of main.ts when running from source, and null when running as the compiled binary.
@@ -65,9 +66,10 @@ export function serviceSpec(input: Readonly<{
 }>): ServiceSpec {
   const env: Record<string, string> = {};
   // launchd starts with a minimal PATH, and the server runs claude and tailscale from it. The model variables reach
-  // readConfig only through the plist.
+  // readConfig only through the plist. A vakhter token reference is a pointer, not a secret: the agents' tools need it
+  // so that vakhter run sends their calls through the gateway.
   for (const [key, value] of Object.entries(input.env)) {
-    if (value && (PASSED.has(key) || MODEL_VARIABLE.test(key))) env[key] = value;
+    if (value && (PASSED.has(key) || MODEL_VARIABLE.test(key) || value.startsWith(TOKEN_REFERENCE))) env[key] = value;
   }
   return {
     label: serviceLabel(input.dir),
