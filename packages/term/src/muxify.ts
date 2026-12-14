@@ -20,12 +20,22 @@ const ADAPTER = [process.execPath, Bun.main, "adapter"];
 export function markPane({ agent, env = process.env, pid = process.pid, adapter = ADAPTER }: { agent: string; env?: Readonly<Record<string, string | undefined>>; pid?: number; adapter?: readonly string[] }): PaneMarks {
   const pane = env.TMUX_PANE;
   if (!pane) return { status() {}, close: () => Promise.resolve() };
+  // $TMUX is "socket,server pid,session". A new server can take the socket path while the old server still runs this
+  // terminal, and there TMUX_PANE names another Agent's Pane. So each change goes only to the server that started this
+  // terminal. Without a pid in $TMUX there is nothing to compare, and the change goes on.
+  const fields = (env.TMUX ?? "").split(",");
+  const server = fields.length >= 3 ? fields[fields.length - 2] : "";
+  const ours = async () => {
+    if (server === "") return true;
+    const read = Bun.spawn(["tmux", "display", "-p", "-t", pane, "#{pid}"], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: TIMEOUT });
+    return (await new Response(read.stdout).text()).trim() === server;
+  };
   let queue = Promise.resolve();
   // One tmux call for each change, with its commands split by ";", so Muxify never reads half of it.
   const tmux = (commands: string[][]) => {
     const args = commands.flatMap((command, index) => index === 0 ? command : [";", ...command]);
     queue = queue.then(async () => {
-      try { await Bun.spawn(["tmux", ...args], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: TIMEOUT }).exited; } catch {}
+      try { if (await ours()) await Bun.spawn(["tmux", ...args], { env, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: TIMEOUT }).exited; } catch {}
     });
   };
   const set = (option: string, value: string) => ["set", "-p", "-t", pane, option, value];
