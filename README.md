@@ -16,10 +16,13 @@ bun packages/server/src/main.ts      # or: membr, after you install the binary
 
 `membr` opens the chat with the agent `default` in this terminal.
 `membr research` opens the chat with the agent `research`. If no server runs,
-membr starts one and waits until it listens. On macOS, launchd runs the
-server, so the server also starts at login and after a crash, and schedules
-fire when no terminal is open. On other systems, run `membr server run` in a
-terminal, then `membr ws://127.0.0.1:8788/membr/default/ws` in another one.
+membr starts one and waits until it listens. A service manager runs the
+server: launchd on macOS, and a systemd user unit on Linux. So the server also
+starts at login and after a crash, and schedules fire when no terminal is
+open. On Linux, the user's systemd stops the server when you log out, unless
+you run `loginctl enable-linger` once. Where there is no systemd user manager,
+as in most containers, membr starts the server on its own in the background.
+Then nothing starts it again after a crash or a reboot until the next `membr`.
 
 The server listens on `127.0.0.1:8788`. Open `http://127.0.0.1:8788/membr/` in
 your browser to see the agents, and `http://127.0.0.1:8788/membr/research/` to
@@ -58,9 +61,9 @@ These are the commands:
 - `membr server reload` reads `config.json` again. It prints the result. If
   the file has an error, it prints the error and exits with status 1.
 - `membr server status` shows the PID, the address, the tailnet address, the
-  sign-in link, the address of each agent, the launchd agent and the path of
+  sign-in link, the address of each agent, the launchd agent or systemd unit and the path of
   the log.
-- `membr server stop` stops the server and removes the launchd agent. Then
+- `membr server stop` stops the server and removes the launchd agent or systemd unit. Then
   nothing starts the server until the next `membr`, also not a login. It also
   stops a server that `make run` started.
 - `membr export FILE` saves `config.json` and every agent's store to a
@@ -72,7 +75,7 @@ These are the commands:
   makes its own token at the first start, so the sign-in link changes. If an
   agent's `home` is not a directory here, the import works and prints the
   error: fix `config.json` before the server starts.
-- `membr server run` runs the server in the foreground. launchd and
+- `membr server run` runs the server in the foreground. launchd, systemd and
   `make run` use this command. It takes no options.
 
 In the terminal chat, Enter sends a message. Shift+Enter, Ctrl+J, or a `\` at
@@ -113,24 +116,26 @@ wrote, membr keeps it and does not use the old one. If an old server
 still runs on `~/.membr`, the new server stops with a message. Run
 `membr server stop` with the old build, then `membr`.
 
-Each base directory has its own launchd agent: `dev.membr.serve` for
-`~/.local/share/membr`, and `dev.membr.serve.` with 8 hexadecimal characters
-for another directory. The agent's plist is in `~/Library/LaunchAgents`. It
-keeps your `PATH`, `MEMBR_DIR` and `MEMBR_CLAUDE_CLI` from the shell that runs
-`membr`, because launchd starts with a short `PATH` and the server needs
-`claude` (and `tailscale`) on it. When no server runs, `membr` writes the plist
-again if it changed, for example after you move the repository or use a shell
+Each base directory has its own launchd agent or systemd unit:
+`dev.membr.serve` for `~/.local/share/membr`, and `dev.membr.serve.` with 8
+hexadecimal characters for another directory. On macOS the agent's plist is in
+`~/Library/LaunchAgents`. On Linux the unit, `dev.membr.serve.service`, is in
+`~/.config/systemd/user`, and membr enables it. It keeps your `PATH`,
+`MEMBR_DIR` and `MEMBR_CLAUDE_CLI` from the shell that runs `membr`, because
+launchd and systemd start with a short `PATH` and the server needs `claude`
+(and `tailscale`) on it. When no server runs, `membr` writes the plist or the
+unit again if it changed, for example after you move the repository or use a shell
 with another `PATH`. membr never stops a server that runs to do this. To use a
 new build, run `membr server stop`, then `membr`.
 
 The server writes its output to `serve.log` in the base directory. If the
 server does not start within 15 seconds, `membr` prints the end of that log.
-launchd starts the server again after an exit that is not a clean exit, and
+launchd or systemd starts the server again after an exit that is not a clean exit, and
 waits 10 seconds between starts. That includes a crash and a start that fails,
 for example when Tailscale is not up yet after login.
 
 `make run` installs the packages when they changed and runs
-`membr server run` in the terminal. It cannot run beside a launchd server on
+`membr server run` in the terminal. It cannot run beside a launchd or systemd server on
 the same base directory, because the lock stops the second server. Run
 `membr server stop` first, or set another `MEMBR_DIR`.
 
@@ -272,7 +277,7 @@ effect. If two agents get the same variable name, as `a-b` and `a_b` do,
 membr does not start while one of their own variables is set.
 
 The server reads these variables only when it starts. `membr` gives them to a
-server that it starts, also through launchd. A server that runs already keeps
+server that it starts, also through launchd or systemd. A server that runs already keeps
 its models, and a reload does not change them. To use new values, run
 `membr server stop`, then `membr`.
 
@@ -332,14 +337,14 @@ for word.
 - A subagent run sends its report to the chat. A turn waits until the current
   turn ends. Fires of one schedule that come while the chat is busy become one
   run.
-- If the server did not run at a fire time, or the Mac was asleep, "once" runs
+- If the server did not run at a fire time, or the computer was asleep, "once" runs
   the newest missed fire one time, and a note says that it is late. "skip"
   writes a note and does not run it.
 - The agent can add a schedule with its `schedule` tool. It is active at once,
   and its fires come as membr's messages, not as yours. A note in the chat
   tells you about it.
   The agent can cancel only its own schedules.
-- Fires happen only while the server runs. On macOS, launchd keeps it running
+- Fires happen only while the server runs. launchd or systemd keeps it running
   (see [Start membr](#start-membr)).
 
 ### Watches

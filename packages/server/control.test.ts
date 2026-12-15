@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { agentList, agentNew, ensureServer, reloadServer, serverStatus, stopServer } from "./src/control.ts";
 import { holder } from "./src/lock.ts";
-import { serviceLabel, serviceSpec, type ServiceHost } from "./src/service.ts";
+import { launchd as supervise, serviceLabel, serviceSpec, type ServiceHost } from "./src/service.ts";
 
 const dirs: string[] = [];
 const servers: Bun.Subprocess[] = [];
@@ -49,7 +49,7 @@ function fakeLaunchd(dir: string, starts = true) {
     }
     return { status: 1, output: "unknown" };
   } };
-  return { host, calls, loaded: () => loaded };
+  return { host: supervise(host), calls, loaded: () => loaded };
 }
 
 test("membr with no server starts one through launchd, and a second membr uses the running one", async () => {

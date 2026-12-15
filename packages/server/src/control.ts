@@ -3,12 +3,11 @@ import path from "node:path";
 import { VERSION, parseEvent, type Answer } from "@membr/protocol";
 import { agentNameError, readConfig } from "./config.ts";
 import { replaceFile } from "./durable.ts";
-import { currentSpec } from "./service.ts";
 import { holder, type Holder } from "./lock.ts";
-import { removeService, serviceLabel, serviceStatus, startService, type ServiceHost, type ServiceSpec } from "./service.ts";
+import { currentSpec, serviceLabel, type ServiceSpec, type Supervisor } from "./service.ts";
 
 // The commands that act on the local server of a base directory. The lock file says which server runs and where;
-// launchd starts and stops it. Each command returns the lines to print, and throws when it fails.
+// the service manager (launchd, systemd) starts and stops it. Each command returns the lines to print, and throws when it fails.
 
 const START_TIMEOUT = 15_000;
 
@@ -18,14 +17,14 @@ function tail(file: string, lines = 20): string {
 }
 
 // Converges on "a server runs for dir and listens". A running server is used as it is, even one that `make run` started.
-export async function ensureServer(ctx: Readonly<{ dir: string; host: ServiceHost; spec: ServiceSpec; timeout?: number }>): Promise<Holder> {
+export async function ensureServer(ctx: Readonly<{ dir: string; host: Supervisor; spec: ServiceSpec; timeout?: number }>): Promise<Holder> {
   const running = holder(ctx.dir);
   if (running?.url) return running;
   if (!running) {
-    // A config error would make launchd start a server that fails again every 10 seconds, so it stops here.
+    // A config error would make the service manager start a server that fails again every 10 seconds, so it stops here.
     readConfig(ctx.dir);
     fs.mkdirSync(ctx.dir, { recursive: true });
-    startService(ctx.spec, ctx.host);
+    ctx.host.start(ctx.spec);
   }
   const timeout = ctx.timeout ?? START_TIMEOUT;
   for (const end = Date.now() + timeout; ; await Bun.sleep(100)) {
@@ -77,8 +76,8 @@ export async function reloadServer(dir: string): Promise<string[]> {
   ];
 }
 
-// host is null where there is no launchd.
-export function serverStatus(dir: string, host: ServiceHost | null): string[] {
+// host is null for a server that no service manager runs.
+export function serverStatus(dir: string, host: Supervisor | null): string[] {
   const running = holder(dir);
   const lines = !running ? [`membr: no server runs for ${dir}`]
     : !running.url ? [`membr: the server starts (pid ${running.pid})`]
@@ -89,17 +88,16 @@ export function serverStatus(dir: string, host: ServiceHost | null): string[] {
       ...agentUrls(dir, running),
     ];
   if (host) {
-    const label = serviceLabel(dir);
-    const service = serviceStatus(host, label);
-    lines.push(`membr: launchd agent ${label} ${service.loaded ? "loaded" : "not loaded"}, plist ${service.plistPath}${service.installed ? "" : " (not installed)"}`);
+    const service = host.describe(serviceLabel(dir));
+    if (service) lines.push(`membr: ${service}`);
   }
   lines.push(`membr: log ${path.join(dir, "serve.log")}`);
   return lines;
 }
 
 // Stops the server until the next membr, also one that `make run` started.
-export async function stopServer(dir: string, host: ServiceHost | null): Promise<string[]> {
-  const removed = host ? removeService(host, serviceLabel(dir)) : false;
+export async function stopServer(dir: string, host: Supervisor | null): Promise<string[]> {
+  const removed = host ? host.remove(serviceLabel(dir)) : false;
   const running = holder(dir);
   if (running) process.kill(running.pid, "SIGTERM");
   for (let waited = 0; holder(dir); waited += 100) {
@@ -116,9 +114,8 @@ function agentUrls(dir: string, running: Holder): string[] {
   return names.map((name) => `membr: agent ${name} at ${new URL(`membr/${name}/`, running.url).href}${running.tailnet ? ` and ${new URL(`${name}/`, running.tailnet).href}` : ""}`);
 }
 
-// Converges on "the server runs", with no chat: launchd starts it when it does not run.
-export async function startServer(dir: string, host: ServiceHost | null): Promise<string[]> {
-  if (!host) throw new Error("membr starts its server through launchd, which needs macOS. Run membr server run instead.");
+// Converges on "the server runs", with no chat: the service manager starts it when it does not run.
+export async function startServer(dir: string, host: Supervisor): Promise<string[]> {
   await ensureServer({ dir, host, spec: currentSpec(dir, process.env) });
   return serverStatus(dir, host);
 }

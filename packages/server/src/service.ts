@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { dataDir } from "./config.ts";
@@ -7,13 +8,13 @@ declare const MEMBR_STANDALONE: boolean | undefined;
 
 export const LABEL = "dev.membr.serve";
 
-// One launchd agent per base directory, so a second MEMBR_DIR gets its own server instead of replacing the first one's.
+// One service per base directory, so a second MEMBR_DIR gets its own server instead of replacing the first one's.
 export function serviceLabel(dir: string): string {
   if (path.resolve(dir) === path.resolve(dataDir({}))) return LABEL;
   return `${LABEL}.${createHash("sha256").update(path.resolve(dir)).digest("hex").slice(0, 8)}`;
 }
 
-// What launchd needs to start the server, as data. plistXml renders it and nothing else decides its shape.
+// What a service manager needs to start the server, as data. plistXml and unitText render it and nothing else decides its shape.
 export type ServiceSpec = Readonly<{
   label: string;
   program: readonly string[];
@@ -65,8 +66,8 @@ export function serviceSpec(input: Readonly<{
   entry: string | null;
 }>): ServiceSpec {
   const env: Record<string, string> = {};
-  // launchd starts with a minimal PATH, and the server runs claude and tailscale from it. The model variables reach
-  // readConfig only through the plist. A vakhter token reference is a pointer, not a secret: the agents' tools need it
+  // launchd and systemd start with a minimal PATH, and the server runs claude and tailscale from it. The model variables reach
+  // readConfig only through the service. A vakhter token reference is a pointer, not a secret: the agents' tools need it
   // so that vakhter run sends their calls through the gateway.
   for (const [key, value] of Object.entries(input.env)) {
     if (value && (PASSED.has(key) || MODEL_VARIABLE.test(key) || value.startsWith(TOKEN_REFERENCE))) env[key] = value;
@@ -145,4 +146,50 @@ export function removeService(host: ServiceHost, label: string): boolean {
   unload(host, label);
   fs.rmSync(plistPath(host, label), { force: true });
   return installed;
+}
+
+// What starts, stops and describes the server's service: launchd on macOS, a systemd user unit on Linux.
+// describe gives the status line, or null when there is nothing to show.
+export type Supervisor = Readonly<{
+  start(spec: ServiceSpec): void;
+  remove(label: string): boolean;
+  describe(label: string): string | null;
+}>;
+
+export function launchd(host: ServiceHost): Supervisor {
+  return {
+    start: (spec) => startService(spec, host),
+    remove: (label) => removeService(host, label),
+    describe: (label) => {
+      const service = serviceStatus(host, label);
+      return `launchd agent ${label} ${service.loaded ? "loaded" : "not loaded"}, plist ${service.plistPath}${service.installed ? "" : " (not installed)"}`;
+    },
+  };
+}
+
+// With no service manager, the server runs on its own, in its own session so that closing the terminal does not
+// stop it. Nothing starts it again after a crash or a reboot: the next membr does.
+export function detached(): Supervisor {
+  return {
+    start: (spec) => {
+      const log = fs.openSync(spec.logPath, "a");
+      try {
+        const [program, ...args] = spec.program;
+        spawn(program!, args, { cwd: spec.workingDirectory, env: { ...process.env, ...spec.env }, detached: true, stdio: ["ignore", log, log] }).unref();
+      } finally { fs.closeSync(log); }
+    },
+    remove: () => false,
+    describe: () => "no service manager: the server runs until membr server stop or a reboot",
+  };
+}
+
+// The service manager of this machine.
+export async function localSupervisor(): Promise<Supervisor> {
+  if (process.platform === "darwin") return launchd(realHost());
+  if (process.platform === "linux") {
+    const { realSystemdHost, systemd } = await import("./systemd.ts");
+    const host = realSystemdHost(process.env);
+    if (host) return systemd(host);
+  }
+  return detached();
 }

@@ -84,14 +84,17 @@ export function terminalInput(stdin: NodeJS.ReadStream, stdout: NodeJS.WriteStre
 }
 
 // Puts text on the clipboard of the computer the user sits at. Inside tmux, tmux takes it as a buffer and sends it on to the terminal (-w), which tmux does not do for an app's own OSC 52 unless set-clipboard is on.
-// Outside tmux, OSC 52 asks the terminal, which reaches the user's clipboard over SSH too. On a Mac's own screen pbcopy covers the terminals with no OSC 52, such as Terminal.
+// Outside tmux, OSC 52 asks the terminal, which reaches the user's clipboard over SSH too. On the computer's own screen pbcopy, wl-copy or xclip covers the terminals with no OSC 52, such as Terminal.
 export function copy(text: string, stdout: NodeJS.WriteStream, env: Readonly<Record<string, string | undefined>> = process.env): void {
   const pipe = (command: string[]) => {
     try { Bun.spawn(command, { stdin: new Blob([text]), stdout: "ignore", stderr: "ignore" }); } catch {}
   };
   if (env.TMUX) pipe(["tmux", "load-buffer", "-w", "-"]);
   else stdout.write(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
-  if (process.platform === "darwin" && !env.SSH_CONNECTION && !env.SSH_TTY) pipe(["pbcopy"]);
+  if (env.SSH_CONNECTION || env.SSH_TTY) return;
+  if (process.platform === "darwin") pipe(["pbcopy"]);
+  else if (env.WAYLAND_DISPLAY) pipe(["wl-copy"]);
+  else if (env.DISPLAY) pipe(["xclip", "-selection", "clipboard"]);
 }
 
 // Opens $VISUAL, then $EDITOR, then vim on a plain text file that holds `text`, and waits for it to exit. It gives back the saved text, or null when the editor fails.

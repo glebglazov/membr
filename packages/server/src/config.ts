@@ -77,7 +77,7 @@ function object(value: unknown, key: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-// A relative home starts at the base directory, because a launchd service starts there and not where the user typed membr.
+// A relative home starts at the base directory, because the service (launchd, systemd) starts there and not where the user typed membr.
 function promptText(value: unknown, key: string): string {
   if (typeof value !== "string" && !(Array.isArray(value) && value.every((line) => typeof line === "string"))) throw new Error(`config.json: ${key} must be a string or a list of strings`);
   return Array.isArray(value) ? value.join("\n") : value;

@@ -30,7 +30,7 @@ Server:
   membr server stop      stop the local server until the next membr
   membr server status    show the PID, the addresses, the sign-in link and the log
   membr server reload    read config.json again and show the result
-  membr server run       run the server in the foreground (launchd and make run)
+  membr server run       run the server in the foreground (the service and make run)
 
 Archive:
   membr export FILE      save config.json and every agent to a .tar.gz, with no token
@@ -76,8 +76,8 @@ export async function main(engine?: Engine) {
   if (command === "server") {
     if (sub === "run" && positionals.length === 2) return await serve(dir, engine);
     if (positionals.length !== 2) usage();
-    const { realHost } = await import("./service.ts");
-    const host = process.platform === "darwin" ? realHost() : null;
+    const { localSupervisor } = await import("./service.ts");
+    const host = await localSupervisor();
     const { reloadServer, serverStatus, startServer, stopServer } = await import("./control.ts");
     if (sub === "reload") return await print(reloadServer(dir));
     if (sub === "status") return await print(serverStatus(dir, host));
@@ -112,11 +112,10 @@ export async function main(engine?: Engine) {
       const { agents } = readConfig(dir);
       if (!agents.has(agent)) throw new Error(`no agent ${agent}. Agents: ${[...agents.keys()].join(", ")}. Add one with membr agent new ${agent}.`);
     } catch (error) { fail(error); }
-    const { realHost, currentSpec } = await import("./service.ts");
-    if (process.platform !== "darwin") fail("membr starts its server through launchd, which needs macOS. Run membr server run in another terminal, then membr ws://127.0.0.1:8788/membr/" + agent + "/ws.");
+    const { localSupervisor, currentSpec } = await import("./service.ts");
     const { ensureServer } = await import("./control.ts");
     try {
-      url = new URL(`membr/${encodeURIComponent(agent)}/`, (await ensureServer({ dir, host: realHost(), spec: currentSpec(dir, process.env) })).url).href;
+      url = new URL(`membr/${encodeURIComponent(agent)}/`, (await ensureServer({ dir, host: await localSupervisor(), spec: currentSpec(dir, process.env) })).url).href;
       // The local token, because a host other than loopback makes even this machine's connection need it.
       token = fs.readFileSync(path.join(dir, "token"), "utf8").trim();
     } catch (error) { fail(error); }
