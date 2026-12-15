@@ -88,8 +88,11 @@ erases to the start of the line. The mouse wheel, Page Up and Page Down scroll t
 are scrolled up, new messages come in below and the lines on the screen stay. A
 "Jump to bottom" line shows at the bottom of the chat, with "(new messages)"
 when new messages are below the screen. Click it, or press Ctrl+X and then g,
-to go back to the bottom. Because membr reads the mouse, hold Option
-(iTerm2, Terminal) or Shift (Ghostty, kitty, WezTerm) to select text. Press o,
+to go back to the bottom. Drag over the chat to select text. When you release
+the button, membr copies the text as it was written, with no line breaks where
+the screen wrapped a line and no indent, and the status line shows how many
+characters it copied. To use the selection of the terminal instead, hold Option
+(iTerm2, Terminal) or Shift (Ghostty, kitty, WezTerm). Press o,
 a or d to answer an approval. Esc stops the turn, and Ctrl+C quits. The memory
 tree, the subagent logs, imports and images are only in the web view.
 

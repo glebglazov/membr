@@ -35,7 +35,7 @@ export async function runTerm(options: { url?: string; token?: string | null }):
   });
   try {
     // The app draws and scrolls the transcript itself, so the alternate screen keeps old frames out of the scrollback and tells tmux that the app owns the screen.
-    const app = render(createElement(App, { session, agent, mouse: terminal.mouse, editor: terminal.edit }), { stdin: terminal.stdin, kittyKeyboard: { mode: "auto" }, alternateScreen: true });
+    const app = render(createElement(App, { session, agent, mouse: terminal.mouse, editor: terminal.edit, copy: terminal.copy }), { stdin: terminal.stdin, kittyKeyboard: { mode: "auto" }, alternateScreen: true });
     await app.waitUntilExit();
   } finally {
     terminal.close();

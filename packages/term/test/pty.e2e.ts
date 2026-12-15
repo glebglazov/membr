@@ -1,6 +1,8 @@
 // Drives the real `membr URL` in a tmux pane against the real hub over a fake Engine, and asserts on the screen text.
 // MEMBR_BIN=dist/membr runs the compiled binary instead of the sources.
 import path from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { END, FakeEngine } from "../../server/test/engine.ts";
 import { startHub } from "./hub.ts";
 
@@ -22,6 +24,11 @@ async function waitFor(what: string, check: (text: string) => boolean): Promise<
 }
 const show = (title: string, text: string) => console.log(`\n=== ${title} ===\n${text}`);
 
+// Wider than the 100-column pane, so the screen wraps it, with a second paragraph.
+const WRAPPED = "This paragraph is wider than the pane, so the terminal client wraps it at a space, and a copy must give back one line.\nSecond paragraph.";
+// A pbcopy that writes to a file, so the test leaves the real clipboard alone and sees what the client sent.
+const fakeBin = mkdtempSync(path.join(tmpdir(), "membr-e2e-bin-"));
+writeFileSync(path.join(fakeBin, "pbcopy"), `#!/bin/sh\ncat > "${fakeBin}/copied.txt"\n`, { mode: 0o755 });
 const engine = new FakeEngine((epoch, message) => {
   if (message.text.startsWith("/review")) {
     epoch.emit(
@@ -33,7 +40,8 @@ const engine = new FakeEngine((epoch, message) => {
   } else if (message.text === "long") {
     const text = Array.from({ length: 60 }, (_, n) => `long line ${n}`).join("\n");
     epoch.emit({ kind: "text", text }, { ...END, reply: text });
-  } else epoch.emit({ kind: "delta", text: "Thinking about it" });
+  } else if (message.text === "wrap") epoch.emit({ kind: "text", text: WRAPPED }, { ...END, reply: WRAPPED });
+  else epoch.emit({ kind: "delta", text: "Thinking about it" });
 });
 engine.compactUsage = { input: 10, cacheRead: 90, cacheWrite: 0, output: 5 };
 engine.skills = [
@@ -43,7 +51,7 @@ engine.skills = [
 const server = await startHub(engine);
 
 const command = process.env.MEMBR_BIN ? [path.resolve(process.env.MEMBR_BIN)] : ["bun", path.join(root, "packages/server/src/main.ts")];
-tmux("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "100", "-y", "30", "-c", root, ["env", "EDITOR='vim -u NONE -N'", ...command, server.url].join(" "),
+tmux("-f", "/dev/null", "new-session", "-d", "-s", "e2e", "-x", "100", "-y", "30", "-c", root, ["env", `PATH=${fakeBin}:$PATH`, "EDITOR='vim -u NONE -N'", ...command, server.url].join(" "),
   // As in a tmux that sends Shift+Enter and other modified keys only to an app that asks for them.
   ";", "set", "-s", "extended-keys", "on", ";", "set", "-s", "extended-keys-format", "csi-u");
 try {
@@ -92,9 +100,9 @@ try {
   if (pane !== "1 0") throw new Error(`The chat must draw in the alternate screen and leave the scrollback empty, not "${pane}"`);
   // A wheel-up report as the terminal sends it, then a key: the transcript scrolls and nothing of the report is typed.
   tmux("send-keys", "-t", "e2e", "-H", ..."\x1b[<64;10;10M".split("").map((c) => c.charCodeAt(0).toString(16)));
-  show("wheel up", await waitFor("the scroll", (t) => t.includes("scrolled up 3") && !t.includes("long line 59")));
+  show("wheel up", await waitFor("the scroll", (t) => t.includes("Jump to bottom") && !t.includes("long line 59")));
   keys("C-x", "g");
-  await waitFor("Ctrl+X g to go to the bottom", (t) => t.includes("long line 59") && !t.includes("scrolled up") && !/^> g/m.test(t));
+  await waitFor("Ctrl+X g to go to the bottom", (t) => t.includes("long line 59") && !t.includes("Jump to bottom") && !/^> g/m.test(t));
   keys("Up");
   const recalled = await waitFor("the recalled message", (t) => /^> long$/m.test(t));
   if (recalled.includes("[<")) throw new Error("The mouse report reached the composer");
@@ -106,6 +114,26 @@ try {
   await waitFor("Ctrl+Backspace to erase a word", (t) => /^> long xword more$/m.test(t));
   keys("M-BSpace");
   show("Ctrl and Option with Backspace", await waitFor("Option+Backspace to erase a word", (t) => /^> long xword$/m.test(t)));
+
+  // A drag across a wrapped reply, as the terminal reports it: the rows are marked while the button is held, and the release copies the text as the agent sent it.
+  keys("C-u", "wrap", "Enter");
+  const wrapped = await waitFor("the wrapped reply", (t) => t.includes("Second paragraph.") && t.includes("Ready"));
+  const lines = wrapped.split("\n"), top = lines.findIndex((line) => line.includes("This paragraph is")) + 1, bottom = lines.findIndex((line) => line.includes("Second paragraph.")) + 1;
+  if (bottom - top !== 2) throw new Error(`The reply must wrap over two rows, not ${bottom - top}`);
+  const report = (text: string) => tmux("send-keys", "-t", "e2e", "-H", ...text.split("").map((c) => c.charCodeAt(0).toString(16)));
+  report(`\x1b[<0;3;${top}M`);
+  report(`\x1b[<32;20;${top + 1}M`);
+  report(`\x1b[<32;${2 + "Second paragraph.".length};${bottom}M`);
+  // The composer's cursor is inverse too, so only the rows of the reply count. tmux carries the inverse on to the next rows without writing it again.
+  const marked = () => tmux("capture-pane", "-p", "-e", "-t", "e2e").split("\n").slice(top - 1, bottom).join("\n").includes("\x1b[7mThis paragraph");
+  for (let i = 0; i < 100 && !marked(); i++) await Bun.sleep(25);
+  if (!marked()) throw new Error("The drag did not mark the reply");
+  report(`\x1b[<0;${2 + "Second paragraph.".length};${bottom}m`);
+  show("drag to copy", await waitFor("the copy in the status line", (t) => t.includes(`Copied ${WRAPPED.length} characters | default | Ready`)));
+  const buffer = tmux("show-buffer");
+  if (buffer !== WRAPPED) throw new Error(`tmux got the wrong text: ${JSON.stringify(buffer)}`);
+  for (let i = 0; i < 100 && readFileSync(path.join(fakeBin, "copied.txt"), { flag: "a+" }).toString() !== buffer; i++) await Bun.sleep(25);
+  if (readFileSync(path.join(fakeBin, "copied.txt"), "utf8") !== buffer) throw new Error("pbcopy got other text than tmux");
 
   // Ctrl+G opens the editor on the composer text; the text saved in vim comes back to the composer.
   keys("C-e", "C-u", "edit me", "C-g");
@@ -119,6 +147,7 @@ try {
   console.log("\nterm e2e passed");
 } finally {
   tmux("kill-server");
+  rmSync(fakeBin, { recursive: true, force: true });
   await server.close();
   server.remove();
 }

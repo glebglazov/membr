@@ -5,7 +5,7 @@ import { complete, createModel, hear } from "@membr/core";
 import { App } from "../src/app.ts";
 import { EMPTY_COMPOSER, edit, insert, layout } from "../src/composer.ts";
 import { openEditor, terminalInput, type MouseEvent } from "../src/terminal.ts";
-import { markdown, wrap } from "../src/transcript.ts";
+import { copyText, markdown, wrap } from "../src/transcript.ts";
 import { connectSession, type Session } from "../src/session.ts";
 import { PassThrough } from "node:stream";
 import { END, FakeEngine, type FakeEpoch } from "../../server/test/engine.ts";
@@ -218,8 +218,8 @@ test("the mouse wheel scrolls the transcript, new lines leave the screen in plac
   stdin.write("a\x1b[<64;10;5Mb\x1b[<65;10;5M\x1b[<0;1;1M\x1b[<0;1;1m\x1b[<");
   stdin.write("80;1;1Mc");
   await until(() => keys.join("") === "abc", "the keys");
-  expect(events).toEqual([{ kind: "wheel", lines: 3 }, { kind: "wheel", lines: -3 }, { kind: "click", row: 1 }, { kind: "wheel", lines: 3 }]);
-  expect(written.join("")).toContain("\x1b[?1006h\x1b[>4;2m");
+  expect(events).toEqual([{ kind: "wheel", lines: 3 }, { kind: "wheel", lines: -3 }, { kind: "press", row: 1, column: 1 }, { kind: "release", row: 1, column: 1 }, { kind: "wheel", lines: 3 }]);
+  expect(written.join("")).toContain("\x1b[?1002h\x1b[?1006h\x1b[>4;2m");
   mouse.close();
   expect(written.join("")).toContain("\x1b[?1006l");
 
@@ -264,10 +264,10 @@ test("the mouse wheel scrolls the transcript, new lines leave the screen in plac
   const jumpLine = frame(app).split("\n")[row - 1].trimEnd();
   const left = jumpLine.length - jumpLine.trimStart().length, right = frame(app).split("\n").find((line) => line.startsWith("─"))!.length - jumpLine.length;
   expect(Math.abs(left - right), "the jump line is in the middle of the row").toBeLessThanOrEqual(1);
-  send!({ kind: "click", row: row + 1 });
+  send!({ kind: "press", row: row + 1, column: 1 });
   await Bun.sleep(50);
   expect(frame(app), "a click on another row does nothing").toContain("Jump to bottom");
-  send!({ kind: "click", row });
+  send!({ kind: "press", row, column: 1 });
   await until(() => frame(app).includes("line 39") && !frame(app).includes("Jump to bottom"), "a click on the jump line to go to the bottom");
 });
 
@@ -375,4 +375,66 @@ test("a reply draws **bold** and `code` without their markers, and wraps by the 
   expect(drawn("```\na **b** `c`\n```\n**d**", 40), "Text in a code block keeps its markers.").toEqual(["  ```", "  <ca **b** `c`c>", "  ```", "  <bdb>"]);
   expect(drawn("2 ** 3 and a lone ` stay", 40)).toEqual(["  2 ** 3 and a lone ` stay"]);
   expect(wrap("  a  b " + "x".repeat(7) + " c", 5), "Plain wrapping keeps its old rows.").toEqual(["a  b", "xxxxx", "xx c"]);
+});
+
+test("a drag with the left button is reported as a press, its moves and a release, each with its row and column", async () => {
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin }) as unknown as NodeJS.ReadStream;
+  const terminal = terminalInput(stdin, { write: () => true } as unknown as NodeJS.WriteStream);
+  cleanups.push(() => terminal.close());
+  const keys: string[] = [], events: MouseEvent[] = [];
+  terminal.stdin.on("data", (chunk) => keys.push(String(chunk)));
+  terminal.mouse((event) => events.push(event));
+  // With Shift held (4) the move is still a drag of the left button.
+  stdin.write("\x1b[<0;3;2M\x1b[<32;7;2M\x1b[<36;12;4M\x1b[<0;12;4mx");
+  await until(() => keys.join("") === "x", "the key");
+  expect(events).toEqual([
+    { kind: "press", row: 2, column: 3 }, { kind: "drag", row: 2, column: 7 }, { kind: "drag", row: 4, column: 12 }, { kind: "release", row: 4, column: 12 },
+  ]);
+});
+
+test("a copy of transcript rows gives the source text: wrapped rows join with what the wrap took out, and indents are left out", () => {
+  const text = "The first paragraph is long enough to wrap " + "x".repeat(30) + " end.\n\n  indented **bold** line";
+  const rows = markdown(text, 20, "plain");
+  expect(rows.map((line) => line.text)).toEqual(["  The first", "  paragraph is long", "  enough to wrap", "  xxxxxxxxxxxxxxxxxx", "  xxxxxxxxxxxx end.", "  ", "  indented bold line"]);
+  const all = copyText(rows, { line: 0, column: 0 }, { line: rows.length - 1, column: Infinity });
+  expect(all, "the whole message").toBe("The first paragraph is long enough to wrap " + "x".repeat(30) + " end.\n\nindented bold line");
+  expect(copyText(rows, { line: 1, column: 13 }, { line: 0, column: 6 }), "a backward drag, ending mid-row").toBe("first paragraph is");
+  expect(copyText(rows, { line: 3, column: 18 }, { line: 4, column: 5 }), "a word cut in two joins with nothing").toBe("xxxxxx");
+});
+
+test("a drag over the transcript marks the text, copies it as it was sent on release, and the status line says how many characters", async () => {
+  const reply = "This reply is long enough that the terminal has to wrap it over more than one row of the screen, " + "and it goes on.\nIts second line.";
+  const engine = new FakeEngine((epoch) => epoch.emit({ kind: "text", text: reply }, { ...END, reply }));
+  const server = await startHub(engine);
+  const session = connectSession({ url: server.url, token: null, delays: [50] });
+  let send: ((event: MouseEvent) => void) | null = null;
+  const copies: string[] = [];
+  const app = render(createElement(App, { session, mouse: (listener) => { send = listener; return () => { send = null; }; }, copy: (text) => copies.push(text) }));
+  cleanups.push(() => app.unmount(), () => session.close(), () => server.close(), () => server.remove());
+  await until(() => frame(app).includes("Ready"), "ready");
+  await type(app, "hello");
+  app.stdin.write("\r");
+  await until(() => frame(app).includes("Its second line."), "the reply");
+  const rows = frame(app).split("\n");
+  const top = rows.findIndex((row) => row.includes("This reply is")) + 1, bottom = rows.findIndex((row) => row.includes("Its second line.")) + 1;
+  expect(bottom - top, "the reply wraps").toBeGreaterThan(1);
+
+  send!({ kind: "press", row: top, column: 1 });
+  send!({ kind: "drag", row: top + 1, column: 5 });
+  await Bun.sleep(30);
+  expect(copies, "nothing is copied while the button is held").toEqual([]);
+  send!({ kind: "drag", row: bottom, column: 40 });
+  send!({ kind: "release", row: bottom, column: 40 });
+  await until(() => copies.length === 1, "the copy");
+  expect(copies[0]).toBe(reply);
+  await until(() => frame(app).includes(`Copied ${reply.length} characters | Ready`), "the copy in the status line");
+
+  send!({ kind: "press", row: top, column: 4 });
+  send!({ kind: "release", row: top, column: 4 });
+  send!({ kind: "press", row: top, column: 3 });
+  send!({ kind: "drag", row: top, column: 6 });
+  send!({ kind: "release", row: top, column: 6 });
+  await until(() => copies.length === 2, "the second copy");
+  expect(copies[1], "a click copies nothing, and a drag in one row copies its columns").toBe("This");
+  await until(() => frame(app).includes("Copied 4 characters | Ready"), "the second count");
 });
